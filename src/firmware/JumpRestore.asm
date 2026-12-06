@@ -8,7 +8,7 @@ JUMP_RESTORE:                     ;{{Addr=$08bd Code Calls/jump count: 1 Data us
         ld      hl,main_firmware_jumpblock;{{08bd:21de08}}  table of addressess for firmware functions
         ld      de,Key_Manager_Jumpblock;{{08c0:1100bb}}  start of firmware jumpblock
         ld      bc,$cbcf          ;{{08c3:01cfcb}}  B = 203 entries, C = 0x0cf -> RST 1 -> LOW: LOW JUMP
-        call    _jump_restore_5   ;{{08c6:cdcc08}} 
+        call    _jump_restore_5   ;{{08c6:cdcc08}}
 
         ld      bc,$20ef          ;{{08c9:01ef20}}  B = number of entries: 32 entries ##LIT##;WARNING: Code area used as literal
                                   ; C=  0x0ef -> RST 5 -> LOW: FIRM JUMP
@@ -18,28 +18,28 @@ JUMP_RESTORE:                     ;{{Addr=$08bd Code Calls/jump count: 1 Data us
 ; C=  0x0ef -> RST 5 -> LOW: FIRM JUMP
 
 _jump_restore_5:                  ;{{Addr=$08cc Code Calls/jump count: 2 Data use count: 0}}
-        ld      a,c               ;{{08cc:79}}  write RST instruction 			
-        ld      (de),a            ;{{08cd:12}} 
-        inc     de                ;{{08ce:13}} 
+        ld      a,c               ;{{08cc:79}}  write RST instruction
+        ld      (de),a            ;{{08cd:12}}
+        inc     de                ;{{08ce:13}}
         ldi                       ;{{08cf:eda0}}  write low byte of address in ROM
-        inc     bc                ;{{08d1:03}} 
-        cpl                       ;{{08d2:2f}} 
-        rlca                      ;{{08d3:07}} 
-        rlca                      ;{{08d4:07}} 
-        and     $80               ;{{08d5:e680}} 
-        or      (hl)              ;{{08d7:b6}} 
+        inc     bc                ;{{08d1:03}}
+        cpl                       ;{{08d2:2f}}
+        rlca                      ;{{08d3:07}}
+        rlca                      ;{{08d4:07}}
+        and     $80               ;{{08d5:e680}}
+        or      (hl)              ;{{08d7:b6}}
         ld      (de),a            ;{{08d8:12}}  write high byte of address in ROM
-        inc     de                ;{{08d9:13}} 
-        inc     hl                ;{{08da:23}} 
-        djnz    _jump_restore_5   ;{{08db:10ef}} 
-        ret                       ;{{08dd:c9}} 
+        inc     de                ;{{08d9:13}}
+        inc     hl                ;{{08da:23}}
+        djnz    _jump_restore_5   ;{{08db:10ef}}
+        ret                       ;{{08dd:c9}}
 
 ;;+--------------------------------------------------------------
 ;; main firmware jumpblock
 ;; each entry is an address (within this ROM) which will perform
 ;; the associated firmware function
 main_firmware_jumpblock:          ;{{Addr=$08de Data Calls/jump count: 0 Data use count: 1}}
-                                  
+
         defw KM_INITIALISE        ; 0 firmware function: KM INITIALISE ##LABEL##
         defw KM_RESET             ; 1 firmware function: KM RESET ##LABEL##
         defw KM_WAIT_CHAR         ; 2 firmware function: KM WAIT CHAR ##LABEL##
@@ -285,20 +285,20 @@ main_firmware_jumpblock:          ;{{Addr=$08de Data Calls/jump count: 0 Data us
 
 ;; table format:
 ;;
-;; 0 = length of data 
+;; 0 = length of data
 ;; 1,2 = destination to copy data
 ;; 3.. = data
 
 initialise_firmware_indirections: ;{{Addr=$0ab4 Code Calls/jump count: 6 Data use count: 0}}
-        ld      c,(hl)            ;{{0ab4:4e}} 
-        ld      b,$00             ;{{0ab5:0600}} 
-        inc     hl                ;{{0ab7:23}} 
-        ld      e,(hl)            ;{{0ab8:5e}} 
-        inc     hl                ;{{0ab9:23}} 
-        ld      d,(hl)            ;{{0aba:56}} 
-        inc     hl                ;{{0abb:23}} 
-        ldir                      ;{{0abc:edb0}} 
-        ret                       ;{{0abe:c9}} 
+        ld      c,(hl)            ;{{0ab4:4e}}
+        ld      b,$00             ;{{0ab5:0600}}
+        inc     hl                ;{{0ab7:23}}
+        ld      e,(hl)            ;{{0ab8:5e}}
+        inc     hl                ;{{0ab9:23}}
+        ld      d,(hl)            ;{{0aba:56}}
+        inc     hl                ;{{0abb:23}}
+        ldir                      ;{{0abc:edb0}}
+        ret                       ;{{0abe:c9}}
 
 
 

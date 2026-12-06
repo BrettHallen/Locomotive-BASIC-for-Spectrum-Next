@@ -13,7 +13,7 @@
 
 ;There are two versions of this file: a single monolithic version and
 ;one which has been broken out into separate 'includes'. The latter may
-;prove better for modification, assembly and re-use. The former for 
+;prove better for modification, assembly and re-use. The former for
 ;exploration and reverse engineering.
 
 ;For more details see: https://github.com/Bread80/CPC6128-Firmware-Source
