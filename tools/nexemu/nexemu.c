@@ -6,7 +6,8 @@
  *
  * usage: nexemu file.nex [options]
  *   -f N            run N frames (default 200)
- *   -t F:text       type text starting at frame F (\n = ENTER)
+ *   -t F:text       type text starting at frame F (\n = ENTER, \e = BREAK,
+ *                   \N = press/release the NMI button, held across keys)
  *   -s F:file.ppm   save a screenshot after frame F
  *   -T              print the last PCs and registers at exit
  */
@@ -25,6 +26,7 @@ typedef struct {
     uint8_t nr[256];
     uint8_t nrsel, p123b, border;
     uint8_t keys[8];          /* active low, bit per key, per half row */
+    uint8_t buttons;          /* NR $10 bits 1-0: DRIVE, M1 (NMI) held */
     int line, tline;
     int intpend;
     uint8_t ayreg, ay[16];
@@ -90,6 +92,7 @@ static uint8_t nrr(M *m, uint8_t r) {
     case 0x1f: return m->line & 0xff;
     case 0x05: return m->nr[0x05] & ~4;   /* 50Hz */
     case 0xb0: case 0xb1: return 0;
+    case 0x10: return m->buttons;
     default: return m->nr[r];
     }
 }
@@ -189,7 +192,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "-I")) itrace = atol(argv[++i]);
         else if (!strcmp(argv[i], "-t")) { char *s = argv[++i]; char *c = strchr(s, ':'); typ[ntyp].frame = atoi(s); typ[ntyp].text = strdup(c + 1);
             /* unescape \n */
-            char *o = typ[ntyp].text, *p = typ[ntyp].text; while (*p) { if (p[0] == '\\' && p[1] == 'n') { *o++ = '\n'; p += 2; } else if (p[0] == '\\' && p[1] == 'e') { *o++ = 27; p += 2; } else *o++ = *p++; } *o = 0; ntyp++; }
+            char *o = typ[ntyp].text, *p = typ[ntyp].text; while (*p) { if (p[0] == '\\' && p[1] == 'n') { *o++ = '\n'; p += 2; } else if (p[0] == '\\' && p[1] == 'e') { *o++ = 27; p += 2; } else if (p[0] == '\\' && p[1] == 'N') { *o++ = 14; p += 2; } else *o++ = *p++; } *o = 0; ntyp++; }
         else if (!strcmp(argv[i], "-s")) { char *s = argv[++i]; char *c = strchr(s, ':'); shots[nshots].frame = atoi(s); shots[nshots].file = c + 1; nshots++; }
     }
     FILE *f = fopen(argv[1], "rb");
@@ -209,6 +212,7 @@ int main(int argc, char **argv) {
     fclose(f);
     for (int i = 0; i < 8; i++) m.keys[i] = 0x1f;
     m.nr[0x50] = 0xff; m.nr[0x51] = 0xff; m.nr[0x52] = 10; m.nr[0x53] = 11; m.nr[0x54] = 4; m.nr[0x55] = 5; m.nr[0x56] = 0; m.nr[0x57] = 1;
+    m.nr[0x06] = 0x18;   /* as NextZXOS may leave it: both button NMIs enabled */
     m.nr[0x12] = 8; m.nr[0x13] = 11; m.nr[0x14] = 0xe3; m.nr[0x22] = 0;
     m.clip[0] = 0; m.clip[1] = 159; m.clip[2] = 0; m.clip[3] = 255;
     z80 *z = &m.cpu;
@@ -246,7 +250,9 @@ int main(int argc, char **argv) {
                 for (int r = 0; r < 8; r++) m.keys[r] = 0x1f;
                 if (ti < ntyp && (int)m.frame >= typ[ti].frame) {
                     char *s = typ[ti].text;
-                    if (tstate == 0) {        /* press */
+                    if (s[tpos] == 14) {      /* NMI button toggle, no key */
+                        m.buttons ^= 1; tpos++; if (!s[tpos]) { ti++; tpos = 0; }
+                    } else if (tstate == 0) { /* press */
                         K k[3]; int n;
                         if (zxkey(s[tpos], k, &n)) for (int j = 0; j < n; j++) m.keys[k[j].row] &= ~(1 << k[j].bit);
                         if (++tcount >= 3) { tcount = 0; tstate = 1; }
@@ -266,6 +272,7 @@ int main(int argc, char **argv) {
             (unsigned long long)m.frame, z->pc, z->sp, z->a, z->f, z->b, z->c, z->d, z->e, z->h, z->l, z->ix, z->iy, z->iff1, z->im);
     for (int i = 0; i < 8; i++) fprintf(stderr, "%d%c", m.nr[0x50 + i], i < 7 ? ',' : '\n');
     fprintf(stderr, "interrupts: %ld taken, %ld lost\n", ints_ok, ints_lost);
+    fprintf(stderr, "NR06=%02x\n", m.nr[0x06]);
     for (int i = 0; i < 512; i++) if (linehist[i]) fprintf(stderr, "line %d: %ld\n", i, linehist[i]);
     if (pccount >= 0) fprintf(stderr, "PC %04x reached %ld times\n", pccount, pchits);
     if (prof) {   /* top 40 4-byte buckets */

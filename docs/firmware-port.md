@@ -163,7 +163,7 @@ Options:
 | Option | Does |
 |--------|------|
 | `-f N` | run N frames |
-| `-t F:text` | type text from frame F (`\n` ENTER, `\e` BREAK) |
+| `-t F:text` | type text from frame F (`\n` ENTER, `\e` BREAK, `\N` press or release the NMI button) |
 | `-s F:file.ppm` | screenshot at frame F |
 | `-I N` / `-S F` | trace N instructions from frame F |
 | `-P` | PC profile |

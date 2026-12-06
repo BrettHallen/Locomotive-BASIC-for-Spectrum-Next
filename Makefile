@@ -54,4 +54,8 @@ smoke: all emu
 		-s 150:$(BUILD)/smoke-ready.ppm \
 		-t '160:10 PRINT "HELLO":GOTO 10\nRUN\n' -s 480:$(BUILD)/smoke-hello.ppm \
 		-t '520:\e\e\nLIST\n' -s 690:$(BUILD)/smoke-break.ppm
+	# NMI button held = CPC function keypad: f0, f9, f. and small ENTER
+	$(BUILD)/nexemu $(BUILD)/locobasic.nex -f 900 \
+		-t '160:KEY 0,"PRINT 42"+CHR$$(13)\nKEY 9,"PRINT 9*9"+CHR$$(13)\nKEY 10,"PRINT 1.5"+CHR$$(13)\n\N0\N\N9\N\Nm\NPRINT 77\N\n\N' \
+		-s 890:$(BUILD)/smoke-fkeys.ppm
 	python3 tools/nexemu/ppm2png.py $(BUILD)/smoke-*.ppm

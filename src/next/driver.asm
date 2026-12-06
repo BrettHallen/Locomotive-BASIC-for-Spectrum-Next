@@ -48,6 +48,8 @@ drv_zx:         defs 8            ; ZX keyboard rows, 1 = pressed
 drv_kflags:     defb 0
 drv_kcount:     defb 0
 drv_klayer:     defb 0
+drv_knmi:       defb 0            ; NMI/DRIVE button held: function keypad layer
+drv_nr06_save:  defb 0            ; NR $06 as found at start-up
 drv_ay_shadow:  defs 16
 
 ;;=============================================================================
@@ -74,6 +76,19 @@ drv_init:
         in      a,(c)
         and     %01111111                 ; ULA on: its border shows outside the Layer 2 clip
         or      %00010000                 ; extended keys not in 8x5 matrix
+        out     (c),a
+        ;; The NMI button is the CPC function keypad modifier, so it (and
+        ;; DRIVE) must not fire a Multiface/divMMC NMI: clear NR $06 bits 4-3.
+        ;; The buttons stay readable in NR $10. The original value is kept in
+        ;; drv_nr06_save; nothing exits back to NextZXOS today (only a reset,
+        ;; and a hard reset clears these bits anyway).
+        dec     b
+        ld      a,NR_PERIPH2
+        out     (c),a
+        inc     b
+        in      a,(c)
+        ld      (drv_nr06_save),a
+        and     %11100111
         out     (c),a
         xor     a
         out     ($fe),a                   ; ULA border = paper 0 = ULA palette entry 16
@@ -716,6 +731,27 @@ _drv_kbd_2:
         and     2                 ; symbol shift
         or      e
         ld      (drv_klayer),a
+        ld      e,a
+        ;; NMI (M1) or DRIVE button held? (NR $10 bits 1-0)
+        ld      bc,PORT_NR_SEL
+        ld      a,NR_CORE_BOOT
+        out     (c),a
+        inc     b
+        in      a,(c)
+        and     3
+        ld      (drv_knmi),a
+        ld      a,e
+        jr      z,_drv_kbd_2a
+        ;; function keypad layer: Caps Shift = CPC SHIFT, Caps+Symbol = CTRL
+        ld      d,0
+        ld      hl,drv_nmi_flags
+        add     hl,de
+        ld      a,(hl)
+        ld      (drv_kflags),a
+        ld      a,1
+        ld      (drv_kcount),a    ; Caps Shift is not a SHIFT of its own here
+        ld      a,4
+_drv_kbd_2a:
         add     a,a
         ld      e,a
         ld      d,0
@@ -772,6 +808,11 @@ _drv_kbd_5:
         inc     a
         jr      z,_drv_kbd_9      ; both &FF: not supported, ignore
         ld      hl,drv_ext_map
+        ld      a,(drv_knmi)
+        or      a
+        jr      z,_drv_kbd_6a
+        ld      hl,drv_ext_map_nmi
+_drv_kbd_6a:
         ld      b,16
 _drv_kbd_7:
         sla     e
@@ -943,12 +984,27 @@ K_JRIGHT EQU 75
 K_FIRE2 EQU 76
 K_FIRE1 EQU 77
 K_DEL   EQU 79
+K_F0    EQU 15                    ; function keypad
+K_F1    EQU 13
+K_F2    EQU 14
+K_F3    EQU 5
+K_F4    EQU 20
+K_F5    EQU 12
+K_F6    EQU 4
+K_F7    EQU 10
+K_F8    EQU 11
+K_F9    EQU 3
+K_FDOT  EQU 7
 NOKEY   EQU $ff
 SH      EQU 1                     ; flag: CPC SHIFT
 CT      EQU 2                     ; flag: CPC CTRL
 
 drv_kmap_ptrs:
         defw drv_kmap_plain, drv_kmap_cs, drv_kmap_ss, drv_kmap_csss
+        defw drv_kmap_nmi
+;; CPC SHIFT/CTRL for the function keypad layer, by Caps/Symbol Shift state
+drv_nmi_flags:
+        defb 0, SH, 0, CT
 
 ;; Entries in ZX order: rows FE,FD,FB,F7,EF,DF,BF,7F; bits 0-4. (key, flags)
 drv_kmap_plain:
@@ -991,9 +1047,26 @@ drv_kmap_csss:
         defb K_P,CT, K_O,CT, K_I,CT, K_U,CT, K_Y,CT
         defb K_ENTER,0, K_L,CT, K_K,CT, K_J,CT, K_H,CT
         defb K_ESC,0, NOKEY,0, K_M,CT, K_N,CT, K_B,CT
+;; NMI button held: CPC function keypad. 0-9 = f0-f9, M (the key with '.')
+;; = keypad '.', ENTER = small ENTER. Other keys do nothing.
+drv_kmap_nmi:
+        defb NOKEY,0, NOKEY,0, NOKEY,0, NOKEY,0, NOKEY,0
+        defb NOKEY,0, NOKEY,0, NOKEY,0, NOKEY,0, NOKEY,0
+        defb NOKEY,0, NOKEY,0, NOKEY,0, NOKEY,0, NOKEY,0
+        defb K_F1,0, K_F2,0, K_F3,0, K_F4,0, K_F5,0                  ; 1 2 3 4 5
+        defb K_F0,0, K_F9,0, K_F8,0, K_F7,0, K_F6,0                  ; 0 9 8 7 6
+        defb NOKEY,0, NOKEY,0, NOKEY,0, NOKEY,0, NOKEY,0
+        defb K_ENTER,0, NOKEY,0, NOKEY,0, NOKEY,0, NOKEY,0           ; ENTER
+        defb NOKEY,0, NOKEY,0, K_FDOT,0, NOKEY,0, NOKEY,0            ; M
 ;; Next extended keys: NR $B0 bits 7-0, then NR $B1 bits 7-0
 drv_ext_map:
         defb K_SEMI,0, K_2,SH, K_COMMA,0, K_DOT,0
+        defb K_UP,0, K_DOWN,0, K_LEFT,0, K_RIGHT,0
+        defb K_DEL,0, K_COPY,0, K_ESC,0, K_TAB,0
+        defb K_CLR,0, K_CTRL,0, K_CAPS,0, K_TAB,0
+;; the same with the NMI button held: the '.' key is keypad '.'
+drv_ext_map_nmi:
+        defb K_SEMI,0, K_2,SH, K_COMMA,0, K_FDOT,0
         defb K_UP,0, K_DOWN,0, K_LEFT,0, K_RIGHT,0
         defb K_DEL,0, K_COPY,0, K_ESC,0, K_TAB,0
         defb K_CLR,0, K_CTRL,0, K_CAPS,0, K_TAB,0

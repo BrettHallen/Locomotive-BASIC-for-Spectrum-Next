@@ -88,6 +88,38 @@ directly:
 | CAPS LOCK | CAPS LOCK |
 | EXTEND  | TAB |
 
+## NMI button: the CPC function keypad
+
+Hold the Next's **NMI** button (the same choice as the Sinclair QL core) to
+reach the CPC's numeric keypad:
+
+| Next (NMI held)          | CPC |
+|--------------------------|-----|
+| 0 - 9                    | f0 - f9 |
+| M, SS+M or the extra `.` key | keypad `.` (f.) |
+| ENTER                    | small ENTER |
+| CS + any of the above    | SHIFT + that key |
+| CS+SS + any of the above | CTRL + that key |
+
+Other keys do nothing while NMI is held. The f-keys send their CPC
+expansion tokens, so `KEY 0,"..."` to `KEY 9,"..."`, `KEY 10` (f.) and `KEY 11`
+(small ENTER) define them as on a CPC; by default they type the digit, `.`,
+and RETURN. The DRIVE button does the same as NMI.
+
+How the button is read, from the Next core's register list,
+[`cores/zxnext/nextreg.txt`](https://gitlab.com/SpectrumNext/ZX_Spectrum_Next_FPGA/-/raw/master/cores/zxnext/nextreg.txt):
+
+- **NEXTREG $10** (Core Boot), read: bit 1 = DRIVE (divMMC) button pressed,
+  bit 0 = M1 (Multiface, the NMI button) pressed. `DRV_KBD_SCAN` reads it
+  every scan; either bit selects the keypad layer (`drv_kmap_nmi`,
+  `drv_ext_map_nmi`).
+- **NEXTREG $06** (Peripheral 2): bit 4 = enable divMMC NMI by DRIVE button,
+  bit 3 = enable Multiface NMI by M1 button (both 0 after a hard reset).
+  `drv_init` clears both, so the buttons no longer page in NextZXOS's NMI
+  menu over the running firmware, and keeps the value it found in
+  `drv_nr06_save`. Nothing returns to NextZXOS today (the program leaves only
+  by a reset), so nothing restores it yet; an exit path should write it back.
+
 ## Joystick
 
 A Kempston joystick (port $1F, NEXTREG $05 joystick 1 set to Kempston) is CPC
@@ -98,5 +130,5 @@ interface answering (bits 7-6 not zero) it is ignored.
 
 - No CPC joystick 1.
 - No keyboard layouts other than the default.
-- The numeric keypad's function keys f0-f9 have no Next equivalent yet; CTRL
-  + digit could be added if wanted.
+- The NMI button layer is tested only in `nexemu` (`make smoke`,
+  build/smoke-fkeys.png), not yet on a real Next.

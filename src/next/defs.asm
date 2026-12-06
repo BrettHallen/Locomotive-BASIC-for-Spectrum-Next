@@ -31,9 +31,11 @@ DRV_FRAME       EQU $201b
 
 ;; ---- Next registers ----------------------------------------------------------
 NR_PERIPH1      EQU $05
+NR_PERIPH2      EQU $06         ; bit 4 DRIVE button NMI, bit 3 M1 (NMI) button NMI
 NR_TURBO        EQU $07
 NR_PERIPH3      EQU $08
 NR_PERIPH5      EQU $0a
+NR_CORE_BOOT    EQU $10         ; read: bit 1 DRIVE button, bit 0 M1 (NMI) button held
 NR_L2_BANK      EQU $12
 NR_L2_SHADOW    EQU $13
 NR_TRANSP       EQU $14
