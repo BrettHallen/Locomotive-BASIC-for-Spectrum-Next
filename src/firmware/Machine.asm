@@ -6,6 +6,10 @@
 
 STARTUP_entry_point:              ;{{Addr=$0591 Code Calls/jump count: 1 Data use count: 0}}
         di                        ;{{0591:f3}}
+        IFDEF NEXT
+        nextreg $51,NX_PG_FW+1    ; rest of the firmware into slot 1
+        jr      _startup_entry_point_27
+        ELSE
         ld      bc,$f782          ;{{0592:0182f7}}
         out     (c),c             ;{{0595:ed49}}
 
@@ -54,7 +58,7 @@ _startup_entry_point_26:          ;{{Addr=$05d5 Data Calls/jump count: 0 Data us
 
 ;;-------------------------------------------------------
 ;; continue with setup...
-
+        ENDIF
 _startup_entry_point_27:          ;{{Addr=$05e5 Code Calls/jump count: 1 Data use count: 1}}
         ld      de,display_boot_message;{{05e5:117706}}  this is executed by execution address ##LABEL##
         ld      hl,$0000          ;{{05e8:210000}}  this will force MC START PROGRAM to start BASIC ##LIT##;WARNING: Code area used as literal
@@ -71,9 +75,12 @@ MC_BOOT_PROGRAM:                  ;{{Addr=$05ed Code Calls/jump count: 0 Data us
         call    SOUND_RESET       ;{{05f1:cde91f}} ; SOUND RESET
         di                        ;{{05f4:f3}}
 
+        IFDEF NEXT
+        ;; Next: no peripherals to reset
+        ELSE
         ld      bc,$f8ff          ;{{05f5:01fff8}} ; reset all peripherals
         out     (c),c             ;{{05f8:ed49}}
-
+        ENDIF
         call    KL_CHOKE_OFF      ;{{05fa:cd5c00}} ; KL CHOKE OFF
         pop     hl                ;{{05fd:e1}}
         push    de                ;{{05fe:d5}}
@@ -111,6 +118,27 @@ MC_START_PROGRAM:                 ;{{Addr=$061c Code Calls/jump count: 2 Data us
 _mc_start_program_1:              ;{{Addr=$061f Code Calls/jump count: 2 Data use count: 0}}
         di                        ;{{061f:f3}}  disable interrupts
         im      1                 ;{{0620:ed56}}  Z80 interrupt mode 1
+        IFDEF NEXT
+        nextreg $52,NX_PG_RAM+2   ; CPC RAM configuration 0 in slots 2-5
+        nextreg $53,NX_PG_RAM+3
+        nextreg $54,NX_PG_RAM+4
+        nextreg $55,NX_PG_RAM+5
+        ld      sp,$c000
+        exx
+        call    nx_hw_init        ; RAM shim, MMU, Layer 2, interrupts, driver
+        ld      c,$00
+        call    nx_rom_sel_c      ; select upper ROM 0
+        ld      a,$c0
+        call    nx_ga_out_rom_a   ; RAM configuration 0
+        xor     a
+        ld      hl,Last_byte_of_free_memory + 1
+        ld      de,Last_byte_of_free_memory + 2
+        ld      bc,$07f9
+        ld      (hl),a
+        ldir
+        ld      bc,$7f89          ; mode 1, lower ROM on, upper ROM off
+        call    nx_ga_out_c
+        ELSE
         exx                       ;{{0622:d9}}
 
         ld      bc,$df00          ;{{0623:0100df}}  select upper ROM 0
@@ -134,7 +162,7 @@ _mc_start_program_1:              ;{{Addr=$061f Code Calls/jump count: 2 Data us
 
         ld      bc,$7f89          ;{{0644:01897f}}  select mode 1, lower rom on, upper rom off
         out     (c),c             ;{{0647:ed49}}
-
+        ENDIF
         exx                       ;{{0649:d9}}
         xor     a                 ;{{064a:af}}
         ex      af,af'            ;{{064b:08}}
@@ -210,8 +238,12 @@ program_load_failed_message:      ;{{Addr=$0705 Data Calls/jump count: 0 Data us
 ;; get a pointer to the machine name
 ;; HL = machine name
 get_a_pointer_to_the_machine_name:;{{Addr=$0723 Code Calls/jump count: 1 Data use count: 0}}
+        IFDEF NEXT
+        ld      a,%11111111       ; LK1-LK4 as on a UK 6128: name 'Amstrad', 50Hz
+        ELSE
         ld      b,$f5             ;{{0723:06f5}} ; PPI port B input
         in      a,(c)             ;{{0725:ed78}}
+        ENDIF
         cpl                       ;{{0727:2f}}
         and     $0e               ;{{0728:e60e}} ; isolate LK1-LK3 (defines machine name on startup)
         rrca                      ;{{072a:0f}}
@@ -271,10 +303,18 @@ MC_SET_MODE:                      ;{{Addr=$0776 Code Calls/jump count: 1 Data us
 
         or      c                 ;{{077f:b1}} ; set mode bits to new mode value
         ld      c,a               ;{{0780:4f}}
+        IFDEF NEXT
+        call    nx_ga_out_c
+        ELSE
         out     (c),c             ;{{0781:ed49}} ; set mode
+        ENDIF
         ei                        ;{{0783:fb}}
         exx                       ;{{0784:d9}}
+        IFDEF NEXT
+        jp      nx_d_mode_check   ; redraw Layer 2 if the mode changed
+        ELSE
         ret                       ;{{0785:c9}}
+        ENDIF
 
 ;;====================================================================
 ;; MC CLEAR INKS
@@ -323,11 +363,17 @@ _mc_set_inks_9:                   ;{{Addr=$079c Code Calls/jump count: 1 Data us
 ;; C = pen index
 
 set_colour_for_a_pen:             ;{{Addr=$07aa Code Calls/jump count: 2 Data use count: 0}}
+        IFDEF NEXT
+        ld      a,(hl)
+        and     $1f
+        jp      nx_d_set_colour   ; C = pen (16 = border), A = hardware colour
+        ELSE
         out     (c),c             ;{{07aa:ed49}}  select pen
         ld      a,(hl)            ;{{07ac:7e}}
         and     $1f               ;{{07ad:e61f}}
         or      $40               ;{{07af:f640}}
         out     (c),a             ;{{07b1:ed79}}  set colour for pen
+        ENDIF
         ret                       ;{{07b3:c9}}
 
 
@@ -338,12 +384,17 @@ MC_WAIT_FLYBACK:                  ;{{Addr=$07b4 Code Calls/jump count: 3 Data us
         push    af                ;{{07b4:f5}}
         push    bc                ;{{07b5:c5}}
 
+        IFDEF NEXT
+_mc_wait_flyback_next:
+        call    nx_vsync_test
+        jr      nc,_mc_wait_flyback_next
+        ELSE
         ld      b,$f5             ;{{07b6:06f5}}  PPI port B I/O address
 _mc_wait_flyback_3:               ;{{Addr=$07b8 Code Calls/jump count: 1 Data use count: 0}}
         in      a,(c)             ;{{07b8:ed78}}  read PPI port B input
         rra                       ;{{07ba:1f}}  transfer bit 0 (VSYNC signal from CRTC) into carry flag
         jr      nc,_mc_wait_flyback_3;{{07bb:30fb}}  wait until VSYNC=1
-
+        ENDIF
         pop     bc                ;{{07bd:c1}}
         pop     af                ;{{07be:f1}}
         ret                       ;{{07bf:c9}}
@@ -355,6 +406,9 @@ _mc_wait_flyback_3:               ;{{Addr=$07b8 Code Calls/jump count: 1 Data us
 ;; A = base
 
 MC_SCREEN_OFFSET:                 ;{{Addr=$07c0 Code Calls/jump count: 1 Data use count: 1}}
+        IFDEF NEXT
+        jp      nx_d_set_offset   ; HL = offset, A = base
+        ELSE
         push    bc                ;{{07c0:c5}}
         rrca                      ;{{07c1:0f}}
         rrca                      ;{{07c2:0f}}
@@ -384,6 +438,7 @@ MC_SCREEN_OFFSET:                 ;{{Addr=$07c0 Code Calls/jump count: 1 Data us
         out     (c),a             ;{{07dc:ed79}}  set CRTC register 13 data
         pop     bc                ;{{07de:c1}}
         ret                       ;{{07df:c9}}
+        ENDIF
 
 
 ;;====================================================================
@@ -472,6 +527,10 @@ _ind_mc_wait_printer_1:           ;{{Addr=$0838 Code Calls/jump count: 2 Data us
 ;; - /STROBE signal is inverted by hardware; therefore 0->1 and 1->0
 ;; - data is written with /STROBE pulsed low
 MC_SEND_PRINTER:                  ;{{Addr=$0844 Code Calls/jump count: 1 Data use count: 1}}
+        IFDEF NEXT
+        scf                       ; Next: no printer port, output is discarded
+        ret
+        ELSE
         push    bc                ;{{0844:c5}}
         ld      b,$ef             ;{{0845:06ef}}  printer I/O address
         and     $7f               ;{{0847:e67f}}  clear bit 7 (/STROBE)
@@ -485,6 +544,7 @@ MC_SEND_PRINTER:                  ;{{Addr=$0844 Code Calls/jump count: 1 Data us
         pop     bc                ;{{0855:c1}}
         scf                       ;{{0856:37}}
         ret                       ;{{0857:c9}}
+        ENDIF
 
 ;;====================================================================
 ;; MC BUSY PRINTER
@@ -493,6 +553,10 @@ MC_SEND_PRINTER:                  ;{{Addr=$0844 Code Calls/jump count: 1 Data us
 ;; carry = state of BUSY input from printer
 
 MC_BUSY_PRINTER:                  ;{{Addr=$0858 Code Calls/jump count: 1 Data use count: 1}}
+        IFDEF NEXT
+        or      a                 ; never busy
+        ret
+        ELSE
         push    bc                ;{{0858:c5}}
         ld      c,a               ;{{0859:4f}}
         ld      b,$f5             ;{{085a:06f5}}  PPI port B I/O address
@@ -502,6 +566,7 @@ MC_BUSY_PRINTER:                  ;{{Addr=$0858 Code Calls/jump count: 1 Data us
         ld      a,c               ;{{0860:79}}
         pop     bc                ;{{0861:c1}}
         ret                       ;{{0862:c9}}
+        ENDIF
 
 ;;====================================================================
 ;; MC SOUND REGISTER
@@ -512,6 +577,9 @@ MC_BUSY_PRINTER:                  ;{{Addr=$0858 Code Calls/jump count: 1 Data us
 ;;
 
 MC_SOUND_REGISTER:                ;{{Addr=$0863 Code Calls/jump count: 9 Data use count: 1}}
+        IFDEF NEXT
+        jp      nx_d_sound_reg    ; A = register, C = data
+        ELSE
         di                        ;{{0863:f3}}
 
         ld      b,$f4             ;{{0864:06f4}}  PPI port A I/O address
@@ -537,6 +605,7 @@ MC_SOUND_REGISTER:                ;{{Addr=$0863 Code Calls/jump count: 9 Data us
         out     (c),c             ;{{087f:ed49}}  write control to PSG
         ei                        ;{{0881:fb}}
         ret                       ;{{0882:c9}}
+        ENDIF
 
 ;;================================================================================
 ;; scan keyboard
@@ -544,6 +613,9 @@ MC_SOUND_REGISTER:                ;{{Addr=$0863 Code Calls/jump count: 9 Data us
 ;;---------------------------------------------------------------------------------
 ;; select PSG port A register
 scan_keyboard:                    ;{{Addr=$0883 Code Calls/jump count: 1 Data use count: 0}}
+        IFDEF NEXT
+        jp      nx_d_kbd_scan     ; HL = matrix state, DE = changes
+        ELSE
         ld      bc,$f40e          ;{{0883:010ef4}}  B = I/O address for PPI port A
                                   ; C = 14 (index of PSG I/O port A register)
         out     (c),c             ;{{0886:ed49}}  write PSG register index to PPI port A
@@ -615,8 +687,8 @@ _scan_keyboard_14:                ;{{Addr=$089d Code Calls/jump count: 1 Data us
         dec     b                 ;{{08b9:05}}
         out     (c),c             ;{{08ba:ed49}}
         ret                       ;{{08bc:c9}}
+        ENDIF
 
-
-
-
-
+        IFDEF NEXT
+        include "NextFirmware.asm"
+        ENDIF

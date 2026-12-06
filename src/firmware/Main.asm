@@ -36,4 +36,9 @@
         include "Cassette.asm"
         include "LineEditor.asm"
         include "FPMaths.asm"
+        IFDEF NEXT
+        ;; keep the character set at &3800 as on the CPC
+        ASSERT $ <= $3800
+        defs $3800 - $, $ff
+        ENDIF
         include "Font.asm"

@@ -68,7 +68,11 @@ RST_7__LOW_INTERRUPT_ENTRY_handler:;{{Addr=$03e7 Code Calls/jump count: 1 Data u
         di                        ;{{03f0/b94a:f3}}
         push    af                ;{{03f1/b94b:f5}}
         res     2,c               ;{{03f2/b94c:cb91}}  ensure lower rom is active in range &0000-&3fff
+        IFDEF NEXT
+        call    nx_ga_out_c
+        ELSE
         out     (c),c             ;{{03f4/b94e:ed49}}
+        ENDIF
         call    update_TIME       ;{{03f6/b950:cdb100}}  update time, execute FRAME FLY, FAST TICKER and SOUND events
                                   ; also scan keyboard
 _rst_7__low_interrupt_entry_handler_13:;{{Addr=$03f9 Code Calls/jump count: 1 Data use count: 0}}
@@ -97,7 +101,11 @@ _rst_7__low_interrupt_entry_handler_13:;{{Addr=$03f9 Code Calls/jump count: 1 Da
 
 ;;
 _rst_7__low_interrupt_entry_handler_33:;{{Addr=$0418 Code Calls/jump count: 2 Data use count: 0}}
+        IFDEF NEXT
+        call    nx_ga_out_c
+        ELSE
         out     (c),c             ;{{0418/b972:ed49}} set rom config/mode etc
+        ENDIF
         exx                       ;{{041a/b974:d9}}
         pop     af                ;{{041b/b975:f1}}
         ei                        ;{{041c/b976:fb}}
@@ -109,7 +117,11 @@ _rst_7__low_interrupt_entry_handler_38:;{{Addr=$041e Code Calls/jump count: 1 Da
         pop     hl                ;{{041f/b979:e1}}
         push    af                ;{{0420/b97a:f5}}
         set     2,c               ;{{0421/b97b:cbd1}}  disable lower rom
+        IFDEF NEXT
+        call    nx_ga_out_c
+        ELSE
         out     (c),c             ;{{0423/b97d:ed49}}  set rom config/mode etc
+        ENDIF
         call    LOW_EXT_INTERRUPT ;{{0425/b97f:cd3b00}}  LOW: EXT INTERRUPT. Patchable by the user
         jr      _rst_7__low_interrupt_entry_handler_13;{{0428/b982:18cf}}  return to interrupt processing.
 
@@ -177,7 +189,11 @@ set_rom_state_and_cleanup_and_JP_DE:;{{Addr=$0456 Code Calls/jump count: 2 Data 
 ;;=set rom state and cleanup
 set_rom_state_and_cleanup:        ;{{Addr=$0457 Code Calls/jump count: 1 Data use count: 0}}
         ld      c,a               ;{{0457/b9b1:4f}}
+        IFDEF NEXT
+        call    nx_ga_out_c
+        ELSE
         out     (c),c             ;{{0458/b9b2:ed49}}
+        ENDIF
         or      a                 ;{{045a/b9b4:b7}}
         ex      af,af'            ;{{045b/b9b5:08}}
         exx                       ;{{045c/b9b6:d9}}
@@ -245,7 +261,11 @@ do_far_call_to_de_a:              ;{{Addr=$047c Code Calls/jump count: 1 Data us
 ;; allow rom select to change
 _do_far_call_to_de_a_2:           ;{{Addr=$0480 Code Calls/jump count: 1 Data use count: 0}}
         ld      b,$df             ;{{0480/b9da:06df}}  ROM select I/O port
+        IFDEF NEXT
+        call    nx_rom_sel_a
+        ELSE
         out     (c),a             ;{{0482/b9dc:ed79}}  select upper rom
+        ENDIF
 
         ld      hl,Upper_ROM_status_;{{0484/b9de:21d6b8}}
         ld      b,(hl)            ;{{0487/b9e1:46}}
@@ -290,7 +310,11 @@ dispatch_far_call_de_a:           ;{{Addr=$049f Code Calls/jump count: 1 Data us
         ld      a,b               ;{{04b0/ba0a:78}}
 ;; restore rom select
         ld      b,$df             ;{{04b1/ba0b:06df}}  ROM select I/O port
+        IFDEF NEXT
+        call    nx_rom_sel_a
+        ELSE
         out     (c),a             ;{{04b3/ba0d:ed79}}  restore upper rom selection
+        ENDIF
 
         ld      (Upper_ROM_status_),a;{{04b5/ba0f:32d6b8}}
         ld      b,$7f             ;{{04b8/ba12:067f}}
@@ -342,7 +366,11 @@ rst_5__low_firm_jump_B:           ;{{Addr=$04db Code Calls/jump count: 1 Data us
         inc     hl                ;{{04df/ba39:23}}
         ld      d,(hl)            ;{{04e0/ba3a:56}}
         res     2,c               ;{{04e1/ba3b:cb91}}  enable lower rom
+        IFDEF NEXT
+        call    nx_ga_out_c
+        ELSE
         out     (c),c             ;{{04e3/ba3d:ed49}}
+        ENDIF
         ld      (do_low_firm_jump + 1),de;{{04e5/ba3f:ed5346ba}} Poke the address to call;WARNING: Code area used as literal
         exx                       ;{{04e9/ba43:d9}}
         ei                        ;{{04ea/ba44:fb}}
@@ -352,7 +380,11 @@ do_low_firm_jump:                 ;{{Addr=$04eb Code Calls/jump count: 1 Data us
         di                        ;{{04ee/ba48:f3}}
         exx                       ;{{04ef/ba49:d9}}
         set     2,c               ;{{04f0/ba4a:cbd1}}  disable lower rom
+        IFDEF NEXT
+        call    nx_ga_out_c
+        ELSE
         out     (c),c             ;{{04f2/ba4c:ed49}}
+        ENDIF
         exx                       ;{{04f4/ba4e:d9}}
         ei                        ;{{04f5/ba4f:fb}}
         ret                       ;{{04f6/ba50:c9}}
@@ -395,7 +427,11 @@ HI_KL_U_ROM_DISABLE:              ;{{Addr=$050c Code Calls/jump count: 1 Data us
 ;;+--------------------------------------------------------------------------------------------
 ;; enable/disable rom common code
 enabledisable_rom_common_code:    ;{{Addr=$0511 Code Calls/jump count: 4 Data use count: 0}}
+        IFDEF NEXT
+        call    nx_ga_out_c
+        ELSE
         out     (c),c             ;{{0511/ba6b:ed49}}
+        ENDIF
         exx                       ;{{0513/ba6d:d9}}
         ei                        ;{{0514/ba6e:fb}}
         ret                       ;{{0515/ba6f:c9}}
@@ -444,7 +480,11 @@ do_upper_rom_selection:           ;{{Addr=$0533 Code Calls/jump count: 1 Data us
         push    hl                ;{{0533/ba8d:e5}}
         di                        ;{{0534/ba8e:f3}}
         ld      b,$df             ;{{0535/ba8f:06df}} ; ROM select I/O port
+        IFDEF NEXT
+        call    nx_rom_sel_c
+        ELSE
         out     (c),c             ;{{0537/ba91:ed49}} ; select upper rom
+        ENDIF
         ld      hl,Upper_ROM_status_;{{0539/ba93:21d6b8}} ; previous upper rom selection
         ld      b,(hl)            ;{{053c/ba96:46}} ; get previous upper rom selection
         ld      (hl),c            ;{{053d/ba97:71}} ; store new rom selection
@@ -498,7 +538,11 @@ do_HI_KL_LDIR_and_HI_KL_LDDR:     ;{{Addr=$0553 Code Calls/jump count: 2 Data us
         push    bc                ;{{0556/bab0:c5}}  store rom state
         set     2,c               ;{{0557/bab1:cbd1}}  disable lower rom
         set     3,c               ;{{0559/bab3:cbd9}}  disable upper rom
+        IFDEF NEXT
+        call    nx_ga_out_c
+        ELSE
         out     (c),c             ;{{055b/bab5:ed49}}  set rom state
+        ENDIF
 
 ;; call (HL): executes subroutine at address in HL
         call    do_LDIR_LDDR_as_callback;{{055d/bab7:cdc2ba}}  jump to function in HL
@@ -507,7 +551,11 @@ do_HI_KL_LDIR_and_HI_KL_LDDR:     ;{{Addr=$0553 Code Calls/jump count: 2 Data us
         di                        ;{{0560/baba:f3}}
         exx                       ;{{0561/babb:d9}}
         pop     bc                ;{{0562/babc:c1}}  get previous rom state
+        IFDEF NEXT
+        call    nx_ga_out_c
+        ELSE
         out     (c),c             ;{{0563/babd:ed49}}  restore previous rom state
+        ENDIF
         exx                       ;{{0565/babf:d9}}
         ei                        ;{{0566/bac0:fb}}
         ret                       ;{{0567/bac1:c9}}
@@ -531,11 +579,19 @@ RST_4__LOW_RAM_LAM:               ;{{Addr=$056c Code Calls/jump count: 1 Data us
         ld      e,c               ;{{056e/bac8:59}} ; E = current rom configuration
         set     2,e               ;{{056f/bac9:cbd3}} ; disable lower rom
         set     3,e               ;{{0571/bacb:cbdb}} ; disable upper rom
+        IFDEF NEXT
+        call    nx_ga_out_e
+        ELSE
         out     (c),e             ;{{0573/bacd:ed59}} ; set rom configuration
+        ENDIF
         exx                       ;{{0575/bacf:d9}}
         ld      a,(hl)            ;{{0576/bad0:7e}} ; read byte from RAM
         exx                       ;{{0577/bad1:d9}}
+        IFDEF NEXT
+        call    nx_ga_out_c
+        ELSE
         out     (c),c             ;{{0578/bad2:ed49}} ; restore rom configuration
+        ENDIF
         exx                       ;{{057a/bad4:d9}}
         ei                        ;{{057b/bad5:fb}}
         ret                       ;{{057c/bad6:c9}}
@@ -552,18 +608,29 @@ read_byte_from_address_pointed_to_IX_with_roms_disabled:;{{Addr=$057d Code Calls
 
         ld      a,c               ;{{057e/bad8:79}} ; get rom configuration
         or      $0c               ;{{057f/bad9:f60c}} ; %00001100 (disable upper and lower rom)
+        IFDEF NEXT
+        call    nx_ga_out_a
+        ELSE
         out     (c),a             ;{{0581/badb:ed79}} ; set the new rom configuration
+        ENDIF
 
         ld      a,(ix+$00)        ;{{0583/badd:dd7e00}} ; read byte from RAM
 
+        IFDEF NEXT
+        call    nx_ga_out_c
+        ELSE
         out     (c),c             ;{{0586/bae0:ed49}} ; restore original rom configuration
+        ENDIF
         exx                       ;{{0588/bae2:d9}} ; switch back from alternative register set
         ret                       ;{{0589/bae3:c9}}
 
+HI_JUMPBLOCK_RAM_END:
+        ASSERT HI_JUMPBLOCK_RAM_END <= $bb00   ; &BAE4-&BAFF were spare (&FF filler)
 ;;<<<<<<<<<<<<<<<<<<<<<<<<<<<<END OF DATA COPIED TO HI JUMPBLOCK
 ;;==============================================================
 
         ENT
+END_OF_DATA_COPIED_TO_HI_JUMPBLOCK:
 
 ;;Padding?
 

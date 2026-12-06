@@ -1219,6 +1219,18 @@ cassette_messages:                ;{{Addr=$2935 Data Calls/jump count: 0 Data us
         defb "Unname","d"+$80,"file   "," "+$80,0
 
 
+        IFDEF NEXT
+;;=========================================================================
+;; Next: there is no cassette port. CAS READ, CAS WRITE and CAS CHECK report
+;; 'escape pressed' (carry false, A=0) so the cassette manager gives up
+;; cleanly. The file layer above is kept for the SD card replacement.
+CAS_READ:
+CAS_WRITE:
+CAS_CHECK:
+        xor     a
+        ret
+
+        ELSE
 ;;=========================================================================
 ;; CAS READ
 
@@ -1926,6 +1938,7 @@ _write_level_to_cassette_6:       ;{{Addr=$2bb1 Code Calls/jump count: 1 Data us
         pop     af                ;{{2bb9:f1}}
         ret                       ;{{2bba:c9}}
 
+        ENDIF
 ;;=====================================================================
 ;; CAS START MOTOR
 ;;
@@ -1950,6 +1963,19 @@ CAS_STOP_MOTOR:                   ;{{Addr=$2bbf Code Calls/jump count: 2 Data us
 
 ;; bit 4 of register A = cassette motor state
 CAS_RESTORE_MOTOR:                ;{{Addr=$2bc1 Code Calls/jump count: 2 Data use count: 1}}
+        IFDEF NEXT
+        push    bc
+        and     $10               ; requested state
+        ld      b,a
+        ld      a,(nx_cas_motor)  ; previous state
+        ld      c,a
+        ld      a,b
+        ld      (nx_cas_motor),a
+        ld      a,c
+        scf
+        pop     bc
+        ret
+        ELSE
         push    bc                ;{{2bc1:c5}}
 
         ld      b,$f6             ;{{2bc2:06f6}}  B = I/O address for PPI port C
@@ -1985,6 +2011,7 @@ _cas_restore_motor_18:            ;{{Addr=$2bdf Code Calls/jump count: 1 Data us
         pop     bc                ;{{2be0:c1}}
         ret                       ;{{2be1:c9}}
 
+        ENDIF
 ;;=================================================================
 ;; delay & check for escape
 ;; allows cassette motor to achieve full rotational speed

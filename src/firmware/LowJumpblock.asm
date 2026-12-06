@@ -13,8 +13,13 @@
         include "Includes/JumpblockHigh.asm"
         include "Includes/JumpblockIndirections.asm"
         include "Includes/MemoryFirmware.asm"
+        IFDEF NEXT
+        nextreg $50,NX_PG_FW      ; page the firmware into slot 0 (same 5 bytes)
+        nop
+        ELSE
         ld      bc,$7f89          ;{{0000:01897f}}  select mode 1, disable upper rom, enable lower rom
         out     (c),c             ;{{0003:ed49}}  select mode and rom configuration
+        ENDIF
         jp      STARTUP_entry_point;{{0005:c39105}}
 ;;+----------------------------------------------------------------
         jp      RST_1__LOW_LOW_JUMP;{{0008:c38ab9}}  RST 1 - LOW: LOW JUMP
@@ -56,7 +61,12 @@ LOW_PCHL_INSTRUCTION:             ;{{Addr=$001e Code Calls/jump count: 2 Data us
 ;;+----------------------------------------------------------------
 ;;do rst 6
 do_rst_6:                         ;{{Addr=$002c Code Calls/jump count: 1 Data use count: 0}}
+        IFDEF NEXT
+        nop                       ; Next: reached via nx_rst6_tail instead
+        nop
+        ELSE
         out     (c),c             ;{{002c:ed49}}
+        ENDIF
         exx                       ;{{002e:d9}}
         ei                        ;{{002f:fb}}
 ;;+----------------------------------------------------------------
@@ -90,7 +100,11 @@ LOW_EXT_INTERRUPT:                ;{{Addr=$003b Code Calls/jump count: 1 Data us
 ;This is a bit more the of the RST 6 code (see above)
 END_OF_LOW_KERNEL_JUMPBLOCK:      ;{{Addr=$0040 Code Calls/jump count: 1 Data use count: 2}}
         set     2,c               ;{{0040:cbd1}}
+        IFDEF NEXT
+        jp      nx_rst6_tail      ; switch slot 0 from RAM-resident code
+        ELSE
         jr      do_rst_6          ;{{0042:18e8}}  (-&18)
+        ENDIF
 
 
 

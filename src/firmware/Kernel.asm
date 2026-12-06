@@ -21,7 +21,11 @@ _setup_kernel_jumpblocks_1:       ;{{Addr=$0047 Code Calls/jump count: 1 Data us
 
         ld      hl,START_OF_DATA_COPIED_TO_HI_JUMPBLOCK;{{0051:21a603}}  copy high kernel jumpblock ##LABEL## ##NOOFFSET##
         ld      de,KL_U_ROM_ENABLE;{{0054:1100b9}}
+        IFDEF NEXT
+        ld      bc,END_OF_DATA_COPIED_TO_HI_JUMPBLOCK - START_OF_DATA_COPIED_TO_HI_JUMPBLOCK
+        ELSE
         ld      bc,$01e4          ;{{0057:01e401}} ##LIT##;WARNING: Code area used as literal
+        ENDIF
         ldir                      ;{{005a:edb0}}
 
 ;;==========================================================================
@@ -73,7 +77,11 @@ _start_basic_or_program_6:        ;{{Addr=$0080 Code Calls/jump count: 1 Data us
         ld      (foreground_ROM_select_address_),a;{{0083:32d9b8}}  rom select byte
         ld      (entry_point_of_foreground_ROM_in_use_),hl;{{0086:22d7b8}}  address
 
+        IFDEF NEXT
+        ld      hl,NX_BASIC_TOP   ; Next kernel shim reserves &AB00-&ABFF
+        ELSE
         ld      hl,$abff          ;{{0089:21ffab}} last byte of free memory not used by BASIC.
+        ENDIF
         ld      de,END_OF_LOW_KERNEL_JUMPBLOCK;{{008c:114000}} start of free memory ##LABEL##
         ld      bc,Last_byte_of_free_memory;{{008f:01ffb0}} last byte of free memory not used by firmware
         ld      sp,$c000          ;{{0092:3100c0}}
@@ -114,9 +122,13 @@ _update_time_1:                   ;{{Addr=$00b4 Code Calls/jump count: 1 Data us
         jr      z,_update_time_1  ;{{00b6:28fc}}  (-&04)
 
 ;; test VSYNC state
+        IFDEF NEXT
+        call    nx_int_tick       ; reprogram line interrupt; carry = VSYNC
+        ELSE
         ld      b,$f5             ;{{00b8:06f5}}
         in      a,(c)             ;{{00ba:ed78}}
         rra                       ;{{00bc:1f}}
+        ENDIF
         jr      nc,_update_time_12;{{00bd:3008}}
 
 ;; VSYNC is set
@@ -949,7 +961,11 @@ KL_BANK_SWITCH_:                  ;{{Addr=$0397 Code Calls/jump count: 0 Data us
         ld      d,(hl)            ;{{039c:56}}  get previous
         ld      (hl),a            ;{{039d:77}}  set new
         or      $c0               ;{{039e:f6c0}}  bit 7 = 1, bit 6 = 1, selection in lower bits.
+        IFDEF NEXT
+        call    nx_ga_out_rom_a   ; 6128 RAM configuration
+        ELSE
         out     (c),a             ;{{03a0:ed79}}
+        ENDIF
         ld      a,d               ;{{03a2:7a}}  previous bank selection
         exx                       ;{{03a3:d9}}
         ei                        ;{{03a4:fb}}

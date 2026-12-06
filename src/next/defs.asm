@@ -1,0 +1,64 @@
+;; Locomotive BASIC for Spectrum Next - shared constants
+;; See docs/memory-map.md for the full layout.
+
+;; ---- Next 8K page numbers ------------------------------------------------
+NX_PG_RAM       EQU 32          ; CPC RAM bank n (16K) = pages 32+2n, 33+2n (banks 0-7)
+NX_PG_FW        EQU 48          ; ported firmware (lower ROM), 2 pages
+NX_PG_BASIC     EQU 50          ; BASIC 1.1 (upper ROM 0), 2 pages
+NX_PG_DRV       EQU 52          ; Next driver page (runs in slot 1, $2000-$3FFF)
+NX_PG_L2        EQU 16          ; Layer 2 640x256x4: pages 16-25 (16K banks 8-12)
+NX_L2_BANK16    EQU 8           ; Layer 2 start, as a 16K bank number (NR $12)
+NX_RAM_BANK16   EQU 16          ; CPC RAM bank 0 as a 16K bank number (NR $13)
+
+;; ---- RAM reserved for the Next kernel shim --------------------------------
+;; 256 bytes just below BASIC's fixed variables (&AC00). The firmware passes
+;; &AAFF instead of &ABFF to BASIC as its top of memory, so HIMEM starts at &AAFF.
+NX_RAM          EQU $ab00
+NX_RAM_SIZE     EQU $100
+NX_BASIC_TOP    EQU NX_RAM-1
+
+;; ---- Driver page jump table (slot 1) ---------------------------------------
+DRV_INIT        EQU $2000
+DRV_MIRROR_BYTE EQU $2003
+DRV_MIRROR_RUN  EQU $2006
+DRV_SET_OFFSET  EQU $2009
+DRV_MODE_CHECK  EQU $200c
+DRV_SET_COLOUR  EQU $200f
+DRV_KBD_SCAN    EQU $2012
+DRV_SOUND_REG   EQU $2015
+DRV_MODE_CLEAR  EQU $2018
+DRV_FRAME       EQU $201b
+
+;; ---- Next registers ----------------------------------------------------------
+NR_PERIPH1      EQU $05
+NR_TURBO        EQU $07
+NR_PERIPH3      EQU $08
+NR_PERIPH5      EQU $0a
+NR_L2_BANK      EQU $12
+NR_L2_SHADOW    EQU $13
+NR_TRANSP       EQU $14
+NR_L2_XOFS      EQU $16
+NR_L2_YOFS      EQU $17
+NR_L2_CLIP      EQU $18
+NR_CLIP_CTRL    EQU $1c
+NR_RASTER_MSB   EQU $1e
+NR_RASTER_LSB   EQU $1f
+NR_INT_CTRL     EQU $22
+NR_INT_LINE     EQU $23
+NR_PAL_IDX      EQU $40
+NR_PAL_VAL8     EQU $41
+NR_PAL_CTRL     EQU $43
+NR_PAL_VAL9     EQU $44
+NR_FALLBACK     EQU $4a
+NR_MMU0         EQU $50
+NR_ULA_CTRL     EQU $68
+NR_DISP_CTRL    EQU $69
+NR_TILEMAP_CTRL EQU $6b
+NR_L2_CTRL      EQU $70
+NR_L2_XOFS_MSB  EQU $71
+NR_EXTKEYS0     EQU $b0
+NR_EXTKEYS1     EQU $b1
+
+PORT_NR_SEL     EQU $243b
+PORT_NR_DATA    EQU $253b
+PORT_L2         EQU $123b

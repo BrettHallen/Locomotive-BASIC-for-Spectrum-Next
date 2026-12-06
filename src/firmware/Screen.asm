@@ -72,6 +72,19 @@ set_mode_1:                       ;{{Addr=$0b12 Code Calls/jump count: 1 Data us
 IND_SCR_MODE_CLEAR:               ;{{Addr=$0b17 Code Calls/jump count: 1 Data use count: 1}}
         call    delete_palette_swap_event;{{0b17:cd550d}}
         ld      hl,$0000          ;{{0b1a:210000}} ##LIT##;WARNING: Code area used as literal
+        IFDEF NEXT
+        ld      a,(screen_base_HB_)
+        call    SCR_SET_POSITION  ; offset 0 (variables only)
+        ld      hl,($b7c5)
+        ld      l,$00
+        ld      d,h
+        ld      e,$01
+        ld      bc,$3fff
+        ld      (hl),l
+        ldir
+        ld      a,(screen_base_HB_)
+        call    nx_d_mode_clear   ; offset 0, base A, Layer 2 cleared
+        ELSE
         call    SCR_OFFSET        ;{{0b1d:cd370b}} ; SCR OFFSET
         ld      hl,($b7c5)        ;{{0b20:2ac5b7}}
         ld      l,$00             ;{{0b23:2e00}}
@@ -80,6 +93,7 @@ IND_SCR_MODE_CLEAR:               ;{{Addr=$0b17 Code Calls/jump count: 1 Data us
         ld      bc,$3fff          ;{{0b28:01ff3f}} ##LIT##;WARNING: Code area used as literal
         ld      (hl),l            ;{{0b2b:75}}
         ldir                      ;{{0b2c:edb0}}
+        ENDIF
 _ind_scr_mode_clear_10:           ;{{Addr=$0b2e Code Calls/jump count: 1 Data use count: 0}}
         jp      setup_palette_swap_event;{{0b2e:c3420d}}
 
@@ -479,7 +493,11 @@ SCR_PIXELS:                       ;{{Addr=$0c74 Code Calls/jump count: 1 Data us
         and     c                 ;{{0c76:a1}}
         xor     (hl)              ;{{0c77:ae}}
         ld      (hl),a            ;{{0c78:77}}
+        IFDEF NEXT
+        jp      nx_d_mirror_byte  ; copy the byte into Layer 2
+        ELSE
         ret                       ;{{0c79:c9}}
+        ENDIF
 
 ;;+----------------------------------------------------------------------------
 ;;SCR PIXELS XOR
@@ -491,7 +509,11 @@ SCR_PIXELS_XOR:                   ;{{Addr=$0c7a Code Calls/jump count: 0 Data us
         and     c                 ;{{0c7b:a1}}
         xor     (hl)              ;{{0c7c:ae}}
         ld      (hl),a            ;{{0c7d:77}}
+        IFDEF NEXT
+        jp      nx_d_mirror_byte  ; copy the byte into Layer 2
+        ELSE
         ret                       ;{{0c7e:c9}}
+        ENDIF
 
 ;;+----------------------------------------------------------------------------
 ;;SCR PIXELS AND
@@ -504,7 +526,11 @@ SCR_PIXELS_AND:                   ;{{Addr=$0c7f Code Calls/jump count: 0 Data us
         or      b                 ;{{0c81:b0}}
         and     (hl)              ;{{0c82:a6}}
         ld      (hl),a            ;{{0c83:77}}
+        IFDEF NEXT
+        jp      nx_d_mirror_byte  ; copy the byte into Layer 2
+        ELSE
         ret                       ;{{0c84:c9}}
+        ENDIF
 
 ;;+----------------------------------------------------------------------------
 ;;SCR PIXELS OR
@@ -516,7 +542,15 @@ SCR_PIXELS_OR:                    ;{{Addr=$0c85 Code Calls/jump count: 0 Data us
         and     c                 ;{{0c86:a1}}
         or      (hl)              ;{{0c87:b6}}
         ld      (hl),a            ;{{0c88:77}}
+        IFDEF NEXT
+        jp      nx_d_mirror_byte  ; copy the byte into Layer 2
+        ELSE
         ret                       ;{{0c89:c9}}
+        ENDIF
+        IFDEF NEXT
+_scr_pixels_end:
+        ASSERT (SCR_PIXELS >> 8) == ((_scr_pixels_end - 1) >> 8) ; SCR ACCESS uses low bytes only
+        ENDIF
 
 ;;==================================================================================
 ;; IND: SCR READ
@@ -673,9 +707,9 @@ _scr_set_border_1:                ;{{Addr=$0cf8 Code Calls/jump count: 1 Data us
 ;; HL = address of element in table. Element is corresponding hardware colour number.
 software_colour_to_hardware_colour:;{{Addr=$0d10 Code Calls/jump count: 2 Data use count: 0}}
         and     $1f               ;{{0d10:e61f}}
-        add     a,$99             ;{{0d12:c699}}
+        add     a,low software_colour_to_hardware_colour_table;{{0d12:c699}}
         ld      l,a               ;{{0d14:6f}}
-        adc     a,$0d             ;{{0d15:ce0d}}
+        adc     a,high software_colour_to_hardware_colour_table;{{0d15:ce0d}}
         sub     l                 ;{{0d17:95}}
         ld      h,a               ;{{0d18:67}}
         ret                       ;{{0d19:c9}}
@@ -871,7 +905,12 @@ _scr_flood_box_20:                ;{{Addr=$0ddb Code Calls/jump count: 1 Data us
         pop     de                ;{{0ddb:d1}}
         pop     bc                ;{{0ddc:c1}}
 _scr_flood_box_22:                ;{{Addr=$0ddd Code Calls/jump count: 1 Data use count: 0}}
+        IFDEF NEXT
+        pop     hl
+        call    nx_mirror_run_d
+        ELSE
         pop     hl                ;{{0ddd:e1}}
+        ENDIF
         call    SCR_NEXT_LINE     ;{{0dde:cd1f0c}}  SCR NEXT LINE
         dec     e                 ;{{0de1:1d}}
         jr      nz,SCR_FLOOD_BOX  ;{{0de2:20d9}}  (-&27)
@@ -897,7 +936,12 @@ _scr_char_invert_7:               ;{{Addr=$0def Code Calls/jump count: 1 Data us
         call    SCR_NEXT_BYTE     ;{{0df2:cd050c}}  SCR NEXT BYTE
         djnz    _scr_char_invert_7;{{0df5:10f8}}  (-&08)
         pop     bc                ;{{0df7:c1}}
+        IFDEF NEXT
+        pop     hl
+        call    nx_d_mirror_run   ; B bytes from HL
+        ELSE
         pop     hl                ;{{0df8:e1}}
+        ENDIF
         call    SCR_NEXT_LINE     ;{{0df9:cd1f0c}}  SCR NEXT LINE
         dec     d                 ;{{0dfc:15}}
         jr      nz,_scr_char_invert_5;{{0dfd:20ee}}  (-&12)
@@ -969,7 +1013,11 @@ _scr_sw_roll_16:                  ;{{Addr=$0e5d Code Calls/jump count: 1 Data us
         push    bc                ;{{0e5d:c5}}
         push    hl                ;{{0e5e:e5}}
         push    de                ;{{0e5f:d5}}
+        IFDEF NEXT
+        call    nx_sw_roll_line
+        ELSE
         call    _scr_sw_roll_65   ;{{0e60:cdaa0e}}
+        ENDIF
         pop     hl                ;{{0e63:e1}}
         call    SCR_NEXT_LINE     ;{{0e64:cd1f0c}}  SCR NEXT LINE
         ex      de,hl             ;{{0e67:eb}}
@@ -1012,7 +1060,11 @@ _scr_sw_roll_53:                  ;{{Addr=$0e96 Code Calls/jump count: 1 Data us
         call    SCR_PREV_LINE     ;{{0e9b:cd390c}}  SCR PREV LINE
         push    hl                ;{{0e9e:e5}}
         push    bc                ;{{0e9f:c5}}
+        IFDEF NEXT
+        call    nx_sw_roll_line
+        ELSE
         call    _scr_sw_roll_65   ;{{0ea0:cdaa0e}}
+        ENDIF
         pop     bc                ;{{0ea3:c1}}
         pop     de                ;{{0ea4:d1}}
         pop     hl                ;{{0ea5:e1}}
