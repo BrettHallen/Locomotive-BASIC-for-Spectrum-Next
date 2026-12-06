@@ -1,0 +1,47 @@
+;; Locomotive BASIC for Spectrum Next - NEX build
+;;
+;; Next memory (8K pages):
+;;   32-47  CPC RAM, 6128 banks 0-7       48-49  firmware (lower ROM, ported)
+;;   50-51  BASIC 1.1 (user's ROM image)  52     Next driver page
+;;   16-25  Layer 2 640x256x4
+;; Bank 2 ($8000) only holds the bootstrap, used once.
+
+        DEVICE ZXSPECTRUMNEXT
+        DEFINE NEXT
+
+        IFNDEF NEXFILE
+        DEFINE NEXFILE "build/locobasic.nex"
+        ENDIF
+
+        include "next/defs.asm"
+
+;; ---- lower ROM: the ported CPC6128 firmware -----------------------------------
+        MMU 0 1, NX_PG_FW, $0000
+        include "firmware/Main.asm"
+fw_end:
+        ASSERT fw_end <= $4000
+
+;; ---- upper ROM 0: BASIC 1.1, unmodified -----------------------------------------
+        MMU 6 7, NX_PG_BASIC, $c000
+        ORG $c000
+        INCBIN "../roms/basic11.rom", 0, $4000
+
+;; ---- Next driver page ------------------------------------------------------------
+        MMU 1, NX_PG_DRV, $2000
+        include "next/driver.asm"
+
+;; ---- bootstrap (NEX entry) -------------------------------------------------------
+        MMU 4 5, 4, $8000         ; bank 2
+        ORG $8000
+boot:
+        di
+        nextreg NR_TURBO,3
+        nextreg $50,NX_PG_FW
+        nextreg $51,NX_PG_FW+1
+        jp      $0000             ; RST 0: firmware cold start
+
+        SAVENEX OPEN NEXFILE, boot, $c000, 0
+        SAVENEX CORE 3,1,0
+        SAVENEX CFG 0,0,0,0
+        SAVENEX BANK 2, NX_PG_FW/2, NX_PG_BASIC/2, NX_PG_DRV/2
+        SAVENEX CLOSE
