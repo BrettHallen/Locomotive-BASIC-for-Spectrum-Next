@@ -1,0 +1,5 @@
+build/
+roms/*.rom
+roms/*.bin
+.DS_Store
+reference/**/*.rom
