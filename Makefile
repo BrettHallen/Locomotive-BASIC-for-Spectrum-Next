@@ -5,7 +5,7 @@ BUILD     := build
 
 all: $(BUILD)/locobasic.nex
 
-$(BUILD)/locobasic.nex: src/main.asm $(wildcard src/*.asm) | $(BUILD)
+$(BUILD)/locobasic.nex: $(wildcard src/*.asm src/next/*.asm src/firmware/*.asm src/firmware/Includes/*.asm) roms/basic11.rom | $(BUILD)
 	$(SJASMPLUS) --zxnext --fullpath --msg=war \
 		--lst=$(BUILD)/locobasic.lst --sym=$(BUILD)/locobasic.sym \
 		-DNEXFILE=\"$@\" src/main.asm
@@ -38,3 +38,20 @@ verify-basic: | $(BUILD)
 	sed -i.bak 's/push_accum_to_strings_stack_and_strings_area_if_not_on_string_stack/push_accum_to_strstk_and_strarea_if_not_on_strstk/g' $(BUILD)/basic_src/*.asm
 	cd $(BUILD)/basic_src && $(SJASMPLUS) --msg=war --dirbol --raw=../basic_verify.bin Main.asm
 	cmp $(BUILD)/basic_verify.bin $(ROMS)/basic11.rom && echo "BASIC: byte-identical to $(ROMS)/basic11.rom"
+
+# ---------------------------------------------------------------------------
+# Headless test harness (not a reference emulator: see docs/firmware-port.md)
+.PHONY: emu smoke
+
+emu: $(BUILD)/nexemu
+
+$(BUILD)/nexemu: tools/nexemu/nexemu.c tools/nexemu/z80.c tools/nexemu/z80.h | $(BUILD)
+	cc -O2 -Wall -o $@ tools/nexemu/nexemu.c tools/nexemu/z80.c
+
+# Boot, type and run the HELLO loop, break it, LIST; screenshots in build/
+smoke: all emu
+	$(BUILD)/nexemu $(BUILD)/locobasic.nex -f 700 \
+		-s 150:$(BUILD)/smoke-ready.ppm \
+		-t '160:10 PRINT "HELLO":GOTO 10\nRUN\n' -s 480:$(BUILD)/smoke-hello.ppm \
+		-t '520:\e\e\nLIST\n' -s 690:$(BUILD)/smoke-break.ppm
+	python3 tools/nexemu/ppm2png.py $(BUILD)/smoke-*.ppm
