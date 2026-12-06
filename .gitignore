@@ -3,3 +3,5 @@ roms/*.rom
 roms/*.bin
 .DS_Store
 reference/**/*.rom
+roms/*.ROM
+roms/*.BIN
