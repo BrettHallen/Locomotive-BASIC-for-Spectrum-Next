@@ -6,6 +6,7 @@ NX_PG_RAM       EQU 32          ; CPC RAM bank n (16K) = pages 32+2n, 33+2n (ban
 NX_PG_FW        EQU 48          ; ported firmware (lower ROM), 2 pages
 NX_PG_BASIC     EQU 50          ; BASIC 1.1 (upper ROM 0), 2 pages
 NX_PG_DRV       EQU 52          ; Next driver page (runs in slot 1, $2000-$3FFF)
+NX_PG_DOS       EQU 54          ; SD card DOS, upper ROM 7 (src/next/sddos.asm), 2 pages
 NX_PG_SHADOW    EQU 56          ; 2 pages: what Layer 2 shows of each CPC screen byte
 NX_PG_L2        EQU 16          ; Layer 2 640x256x4: pages 16-25 (16K banks 8-12)
 NX_L2_BANK16    EQU 8           ; Layer 2 start, as a 16K bank number (NR $12)
@@ -17,6 +18,10 @@ NX_RAM_BANK16   EQU 16          ; CPC RAM bank 0 as a 16K bank number (NR $13)
 NX_RAM          EQU $ab00
 NX_RAM_SIZE     EQU $100
 NX_BASIC_TOP    EQU NX_RAM-1
+;; &AB80: the far calls (RST 3, far address, RET; address, ROM 7) the cassette
+;; jumpblock entries jump to in the SD card DOS: 13 x 7 bytes, set up by its
+;; initialisation
+NX_DOS_FAR      EQU NX_RAM+$80
 
 ;; ---- Driver page jump table (slot 1) ---------------------------------------
 DRV_INIT        EQU $2000

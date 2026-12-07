@@ -10,8 +10,9 @@ The run stops a few frames after &9F00 becomes &AA. Then:
   - Layer 2 must show exactly what is in CPC screen memory (l2check.py);
   - with --flash P, Layer 2 palette entry P must take two different colours
     in the 60 frames after the flag (INK P,a,b flashing);
-  - with --ay, the AY register writes logged by nexemu are checked by
-    --ay-check (see aycheck in this file).
+  - with --ay R=V,R=V..., each AY register R must have been written with V
+    at some point (nexemu -A log), AY 1 must have been selected with both
+    channels on ($FF to $FFFD), and the chips must be in AY mode (NR $06).
 
 options:
   --pre TEXT     typed after the program instead of RUN: TEXT:GOTO 10
@@ -24,6 +25,9 @@ options:
   --emu-arg ARG  extra nexemu argument (repeatable)
   --no-l2        skip the Layer 2 check
   --settle N     frames to run after the flag before checking (default 10)
+  --timed        the program writes 1 then 2 to &9F05 around a section and
+                 its TIME difference to &9F06: it must match the frames the
+                 emulator ran (6 ticks a frame, +/-2%)
 """
 import argparse
 import os
@@ -54,6 +58,8 @@ def main():
     ap.add_argument('--emu-arg', action='append', default=[])
     ap.add_argument('--no-l2', action='store_true')
     ap.add_argument('--settle', type=int, default=10)
+    ap.add_argument('--timed', action='store_true')
+    ap.add_argument('--ay')
     a = ap.parse_args()
 
     lines = [l.rstrip('\r\n') for l in open(a.prog)]
@@ -71,6 +77,10 @@ def main():
     if a.flash is not None:
         for k in range(0, 60, 3):
             args += ['-s', '+%d:%s.f%02d.ram' % (k, out, k)]
+    if a.timed:
+        args += ['-X', str(cpc_phys(0x9f05))]
+    if a.ay:
+        args += ['-A', out + '.ay']
     args += a.emu_arg
     r = subprocess.run(args, stderr=subprocess.PIPE, text=True)
     name = os.path.basename(a.prog) + (' [%s]' % a.pre if a.pre else '')
@@ -92,6 +102,27 @@ def main():
                             'build/locobasic.sym'], capture_output=True, text=True)
         if c.returncode:
             print('%s: %s' % (name, c.stdout.strip()))
+            fails += 1
+    if a.ay:
+        log = [l.split() for l in open(out + '.ay')]
+        seen = {(int(l[1]), int(l[2])) for l in log if l[1] != 'sel'}
+        missing = [rv for rv in a.ay.split(',')
+                   if (int(rv.split('=')[0]), int(rv.split('=')[1], 0)) not in seen]
+        if missing:
+            print('%s: AY writes missing: %s' % (name, ' '.join(missing)))
+            fails += 1
+        if not any(l[1] == 'sel' and l[2] == 'ff' for l in log):
+            print('%s: AY 1 was not selected with both channels on' % name)
+            fails += 1
+        if ram[224 * PAGE + 6] & 3 != 1:
+            print('%s: NR $06 = %02x: not AY mode' % (name, ram[224 * PAGE + 6]))
+            fails += 1
+    if a.timed:
+        fr = [int(l.split(' f=')[1].split()[0]) for l in r.stderr.splitlines()
+              if l.startswith('P ') and '=01 ' in l or l.startswith('P ') and '=02 ' in l]
+        t = ram[cpc_phys(0x9f06)] | ram[cpc_phys(0x9f07)] << 8
+        if len(fr) < 2 or abs(t - 6 * (fr[-1] - fr[0])) > max(6, 0.02 * t):
+            print('%s: TIME %d ticks over %s frames' % (name, t, fr[-1] - fr[0] if len(fr) > 1 else '?'))
             fails += 1
     if a.flash is not None:
         seen = set()

@@ -3,6 +3,7 @@
 ;; Next memory (8K pages):
 ;;   32-47  CPC RAM, 6128 banks 0-7       48-49  firmware (lower ROM, ported)
 ;;   50-51  BASIC 1.1 (user's ROM image)  52     Next driver page
+;;   54-55  SD card DOS (upper ROM 7)     56-57  screen shadow
 ;;   16-25  Layer 2 640x256x4
 ;; Bank 2 ($8000) only holds the bootstrap, used once.
 
@@ -34,6 +35,10 @@ fw_end:
         ORG $f213
         jp      nx_basic_poke
 
+;; ---- upper ROM 7: the SD card DOS (AMSDOS replacement) --------------------------
+        MMU 6 7, NX_PG_DOS, $c000
+        include "next/sddos.asm"
+
 ;; ---- Next driver page ------------------------------------------------------------
         MMU 1, NX_PG_DRV, $2000
         include "next/driver.asm"
@@ -51,5 +56,5 @@ boot:
         SAVENEX OPEN NEXFILE, boot, $c000, 0
         SAVENEX CORE 3,1,0
         SAVENEX CFG 0,0,0,0
-        SAVENEX BANK 2, NX_PG_FW/2, NX_PG_BASIC/2, NX_PG_DRV/2
+        SAVENEX BANK 2, NX_PG_FW/2, NX_PG_BASIC/2, NX_PG_DRV/2, NX_PG_DOS/2
         SAVENEX CLOSE

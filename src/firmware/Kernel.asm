@@ -115,6 +115,22 @@ KL_TIME_SET:                      ;{{Addr=$00a3 Code Calls/jump count: 0 Data us
 
 ;; update TIME
 update_TIME:                      ;{{Addr=$00b1 Code Calls/jump count: 1 Data use count: 0}}
+        IFDEF NEXT
+        ;; Find where in the frame we are, then run the tick work once for every
+        ;; 300Hz tick that has passed (more than one if interrupts were lost:
+        ;; see nx_int_tick). Carry = VSYNC, for the first pass only.
+        call    nx_int_tick
+_update_time_n:
+        push    af
+        call    _update_time_tick
+        pop     af
+        or      a
+        ld      hl,nx_ticks
+        dec     (hl)
+        jr      nz,_update_time_n
+        ret
+_update_time_tick:
+        ENDIF
         ld      hl,TIME_          ;{{00b1:21b4b8}}
 _update_time_1:                   ;{{Addr=$00b4 Code Calls/jump count: 1 Data use count: 0}}
         inc     (hl)              ;{{00b4:34}}
@@ -123,7 +139,7 @@ _update_time_1:                   ;{{Addr=$00b4 Code Calls/jump count: 1 Data us
 
 ;; test VSYNC state
         IFDEF NEXT
-        call    nx_int_tick       ; reprogram line interrupt; carry = VSYNC
+        ;; carry = VSYNC, from nx_int_tick (INC does not change it)
         ELSE
         ld      b,$f5             ;{{00b8:06f5}}
         in      a,(c)             ;{{00ba:ed78}}

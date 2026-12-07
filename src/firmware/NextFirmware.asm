@@ -340,17 +340,20 @@ NX_VSYNC_LINE   EQU 200
 
 ;;-----------------------------------------------------------------------------
 ;; Called from the interrupt handler instead of reading PPI port B.
-;; Programs the next line interrupt. Exit: nx_ticks = 300Hz ticks that have
+;; Exit: nx_ticks = 300Hz ticks that have
 ;; passed since the last call (1-6), carry = the VSYNC tick is one of them.
 nx_int_tick:
-        ;; Self-synchronising: rather than step a phase counter, find the
-        ;; first table line still ahead of the raster and program that.
         ;; A line interrupt that comes while interrupts are off is lost (it is
-        ;; a 36-cycle pulse), and the chain then waits for the same line in the
-        ;; next frame. The firmware turns interrupts off for a moment on every
-        ;; jumpblock call, so in a busy BASIC loop that happens to most ticks.
-        ;; So the ticks are counted from the table position instead: the
-        ;; interrupt handler runs its per-tick work nx_ticks times.
+        ;; a 36-cycle pulse, not held like the CPC's). The firmware turns
+        ;; interrupts off for a moment on every jumpblock call, so in a busy
+        ;; BASIC loop that happens to a good share of the ticks. Two things
+        ;; make that harmless:
+        ;; - the copper, not this handler, moves the line interrupt on to the
+        ;;   next line, so one lost interrupt cannot stop the chain;
+        ;; - the ticks are counted from where the raster is in the table: the
+        ;;   interrupt handler runs its per-tick work nx_ticks times.
+        ;; Find the first table line still ahead of the raster: the one after
+        ;; it is nx_int_next.
         push    bc
         push    de
         push    hl
@@ -408,19 +411,8 @@ _nx_int_tick_2:
         ld      a,c
         cp      6
         jr      c,_nx_int_tick_1
-        ld      a,(nx_int_next)
-        add     a,a
-        ld      hl,(nx_line_tab)
-        add     a,l
-        ld      l,a
-        adc     a,h
-        sub     l
-        ld      h,a
-        ld      a,(hl)
-        nextreg NR_INT_LINE,a
-        inc     hl
-        ld      a,(hl)
-        nextreg NR_INT_CTRL,a
+        ;; The copper moves the line interrupt on to the next table line
+        ;; (drv_init builds its list), so nothing is programmed here.
         ;; ticks = entries from the one that was due up to the one before
         ;; the next: (next - due) mod 6, where 0 means a whole frame (6)
         ld      a,(nx_int_prev)

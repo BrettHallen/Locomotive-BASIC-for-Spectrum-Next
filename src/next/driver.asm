@@ -94,7 +94,17 @@ drv_init:
         inc     b
         in      a,(c)
         ld      (drv_nr06_save),a
-        and     %11100111
+        and     %11100100
+        or      %00000001                 ; sound chips in AY mode (a CPC has an AY-3-8912)
+        out     (c),a
+        ;; CPC stereo is ABC (A left, B both, C right): NR $08 bit 5 = 0.
+        ;; Bit 7 reads as 'port $7FFD unlocked' but writing 1 unlocks it: 0.
+        dec     b
+        ld      a,NR_PERIPH3
+        out     (c),a
+        inc     b
+        in      a,(c)
+        and     %01011111
         out     (c),a
         xor     a
         out     ($fe),a                   ; ULA border = paper 0 = ULA palette entry 16
@@ -108,10 +118,102 @@ drv_init:
         ld      (drv_offset),hl
         ld      a,$c0
         ld      (drv_base),a
+        call    drv_copper_init
         ld      a,1
         call    drv_set_tables
         call    drv_shadow_clear
         jp      drv_l2_clear
+
+;; The 300Hz chain: a copper list that, at each of the six interrupt lines in
+;; nx_line_tab, sets the line interrupt to the next one. Started in 'restart
+;; every frame' mode, it keeps the chain going even when an interrupt is lost
+;; to a DI. The list is in line order from the smallest line.
+drv_copper_init:
+        nextreg $62,0             ; stop, write address 0
+        nextreg $61,0
+        ;; C = index of the smallest line
+        ld      hl,(nx_line_tab)
+        ld      de,$ffff
+        ld      b,0
+_drv_cop_1:
+        push    hl
+        call    drv_tab_line      ; HL = line of entry B
+        push    hl
+        or      a
+        sbc     hl,de
+        pop     hl
+        jr      nc,_drv_cop_2
+        ex      de,hl
+        ld      c,b
+_drv_cop_2:
+        pop     hl
+        inc     b
+        ld      a,b
+        cp      6
+        jr      c,_drv_cop_1
+        ld      b,6
+_drv_cop_3:
+        push    bc
+        ld      b,c
+        ld      hl,(nx_line_tab)
+        call    drv_tab_line      ; WAIT for this line
+        ld      a,h
+        or      $80
+        nextreg $63,a
+        ld      a,l
+        nextreg $63,a
+        ld      a,c               ; then the next entry's line
+        inc     a
+        cp      6
+        jr      c,_drv_cop_4
+        xor     a
+_drv_cop_4:
+        add     a,a
+        ld      hl,(nx_line_tab)
+        add     a,l
+        ld      l,a
+        adc     a,h
+        sub     l
+        ld      h,a
+        ld      e,(hl)            ; low byte
+        inc     hl
+        ld      d,(hl)            ; NR $22 value (with the high bit)
+        nextreg $63,NR_INT_CTRL
+        ld      a,d
+        nextreg $63,a
+        nextreg $63,NR_INT_LINE
+        ld      a,e
+        nextreg $63,a
+        pop     bc
+        inc     c
+        ld      a,c
+        cp      6
+        jr      c,_drv_cop_5
+        ld      c,0
+_drv_cop_5:
+        djnz    _drv_cop_3
+        nextreg $63,$ff           ; HALT
+        nextreg $63,$ff
+        nextreg $62,%11000000     ; run, from the top at every frame
+        ret
+
+;; HL = line table, B = entry: HL = its line (0-511). Uses A.
+drv_tab_line:
+        ld      a,b
+        add     a,a
+        add     a,l
+        ld      l,a
+        adc     a,h
+        sub     l
+        ld      h,a
+        ld      a,(hl)
+        inc     hl
+        ld      h,(hl)
+        ld      l,a
+        ld      a,h
+        and     1
+        ld      h,a
+        ret
 
 ;; A = mode: select conversion tables
 drv_set_tables:
@@ -1361,22 +1463,32 @@ _drv_snd_out:
         pop     af
         ret
 
-;; HL = HL * 7/4, carry on overflow
+;; HL = HL * 7/4 rounded to nearest, carry if that is over 65535. Uses A.
 drv_scale:
-        push    de
-        ld      d,h
-        ld      e,l
-        srl     d
-        rr      e
-        push    de                ; HL/2
-        srl     d
-        rr      e                 ; HL/4
-        add     hl,de
-        pop     de
-        jr      c,_drv_scale_1
-        add     hl,de
-_drv_scale_1:
-        pop     de
+        push    bc
+        ld      b,h
+        ld      c,l
+        xor     a                 ; A:HL = 24 bits
+        add     hl,hl
+        adc     a,a
+        add     hl,hl
+        adc     a,a
+        add     hl,hl
+        adc     a,a               ; x8
+        or      a
+        sbc     hl,bc
+        sbc     a,0               ; x7
+        ld      bc,2
+        add     hl,bc
+        adc     a,0               ; + 2, then / 4
+        srl     a
+        rr      h
+        rr      l
+        srl     a
+        rr      h
+        rr      l
+        pop     bc
+        add     a,$ff             ; carry if anything above 16 bits
         ret
 
 ;; A = AY register, C = value. Keeps all.

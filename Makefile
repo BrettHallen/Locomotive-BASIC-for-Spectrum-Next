@@ -76,3 +76,24 @@ smoke: all emu
 		python3 tools/nexemu/l2check.py $(BUILD)/smoke-mode$$md.ram $(BUILD)/locobasic.sym || exit 1; \
 	done
 	python3 tools/nexemu/ppm2png.py $(BUILD)/smoke-*.ppm
+	$(MAKE) basic-tests
+
+# BASIC test programs (tests/basic): typed in, run, checked (tools/nexemu/runbas.py)
+RUNBAS := python3 tools/nexemu/runbas.py --emu $(BUILD)/nexemu --nex $(BUILD)/locobasic.nex
+.PHONY: basic-tests
+basic-tests: all emu
+	for md in 0 1 2; do \
+		$(RUNBAS) --pre md=$$md --flash 1 --out $(BUILD)/test-gfx$$md tests/basic/gfx.bas || exit 1; \
+	done
+	$(RUNBAS) --emu-arg=-R --settle 12 --out $(BUILD)/test-poke tests/basic/poke.bas
+	$(RUNBAS) --no-l2 --timed --out $(BUILD)/test-time tests/basic/time.bas
+	# CPC periods x 7/4 rounded (Next AY 1.75MHz): scale 478..239 -> 837 746
+	# 663 627 558 497 443 418, envelope 2000 -> 3500, noise 10 -> 18, tone
+	# envelope 300 +2 per step -> 525 529 532 536 539 543
+	$(RUNBAS) --no-l2 --out $(BUILD)/test-sound tests/basic/sound.bas --ay \
+		0=69,1=3,0=234,1=2,0=151,0=115,0=46,0=241,1=1,0=187,0=162,8=12,11=172,12=13,13=137,9=16,6=18,4=13,5=2,4=17,4=20,4=24,4=27,4=31,10=15
+	# E 379 -> 663 on A, 758 -> 1327 on C
+	$(RUNBAS) --no-l2 --out $(BUILD)/test-tune tests/basic/tune.bas --ay 0=151,1=2,4=47,5=5
+	# SD card (nexemu -H: esxDOS calls on a host folder)
+	python3 tools/nexemu/sdfixtures.py $(BUILD)/sdtest
+	$(RUNBAS) --emu-arg=-H --emu-arg=$(BUILD)/sdtest --out $(BUILD)/test-disc tests/basic/disc.bas

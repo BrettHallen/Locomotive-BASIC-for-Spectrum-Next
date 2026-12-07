@@ -8,8 +8,10 @@
 | 16-25  | 8-12     | Layer 2, 640x256, 4 bits per pixel (the display)          |
 | 32-47  | 16-23    | CPC RAM banks 0-7 (6128: 128K). Bank *n* = pages 32+2n, 33+2n |
 | 48-49  | -        | Ported firmware (the lower ROM), built from `src/firmware` |
-| 50-51  | -        | BASIC 1.1, `roms/basic11.rom` loaded unmodified (upper ROM 0) |
+| 50-51  | -        | BASIC 1.1, `roms/basic11.rom` (upper ROM 0). One change in this copy: POKE ([screen.md](screen.md#basics-poke)) |
 | 52     | -        | Next driver page (`src/next/driver.asm`), runs in slot 1  |
+| 54-55  | 27       | SD card DOS, upper ROM 7 (`src/next/sddos.asm`): the AMSDOS replacement, its variables and buffers ([sd-card.md](sd-card.md)) |
+| 56-57  | -        | Screen shadow: what Layer 2 shows of each CPC screen byte ([screen.md](screen.md#writes-the-firmware-does-not-make)) |
 
 Constants are in `src/next/defs.asm`.
 
@@ -34,8 +36,10 @@ then goes to CPC RAM bank 0 while reads still come from the MMU mapping.
 Layer 2 itself is displayed from NEXTREG $12 (bank 8), so this costs nothing.
 The driver turns write-paging off while it runs and back on when it returns.
 
-The upper ROM needs nothing special: the CPC screen and its variables are
-always written with the upper ROM disabled, as on a real CPC.
+The upper ROM has no such help. The firmware writes the screen and its
+variables with the upper ROM disabled, and machine code started by `CALL`
+runs with both ROMs off. BASIC's own `POKE` is the exception, patched as
+described in [screen.md](screen.md#basics-poke).
 
 ### Gate Array and ROM select
 
@@ -43,7 +47,8 @@ The firmware's `OUT (C),C` to the Gate Array (&7Fxx) and the ROM select
 (&DFxx) become calls into a 256-byte RAM shim at **&AB00-&ABFF** (`NX_RAM`,
 source `src/next/ramshim.asm`). It has to be in RAM because it runs whatever
 the ROM state is. The shim keeps the last ROM/mode value (`nx_ga_state`) and
-the selected upper ROM, and reprograms slots 0/1 and 6/7.
+the selected upper ROM, and reprograms slots 0/1 and 6/7. ROM 7 is the SD
+card DOS (pages 54-55); every other ROM number gives BASIC.
 
 - RAM configuration writes (&C0-&C7) go through `nx_ram_config_table` and set
   slots 2-5 and NEXTREG $13.
@@ -51,17 +56,20 @@ the selected upper ROM, and reprograms slots 0/1 and 6/7.
   call the driver directly.
 
 Because the shim takes &AB00-&ABFF, the firmware gives BASIC **&AAFF** as its
-top of memory instead of &ABFF. `HIMEM` after a reset is **43647** (&AA7F),
-256 bytes less than a disc-less CPC (43903). A CPC 6128 with AMSDOS shows
-42619. Programs that need more than that are rare. Programs that poke at
-&AB00-&ABFF would break the Next.
+top of memory instead of &ABFF. The kernel then takes 4 bytes for the SD card
+DOS (as for any background ROM), so `HIMEM` after a reset is **43643**
+(&AA7B). That is 260 bytes less than a disc-less CPC (43903), and 1024 more
+than a CPC 6128 with AMSDOS (42619), which takes &500 bytes for its
+workspace. Programs that poke at &AB00-&ABFF would break the Next.
 
 ### Firmware RAM areas that changed
 
 | Area | Use |
 |------|-----|
 | B900-BAF4 | High kernel jumpblock. On the Next it is longer (the `OUT`s became `CALL`s) and uses part of the spare &BAE4-&BAFF. `ASSERT` checks that it ends below &BB00 |
-| AB00-AB65 | RAM shim code and variables (rest of the page free) |
+| AB00-AB7F | RAM shim code and variables |
+| AB80-ABDA | Far-call stubs the cassette jumpblock (&BC77-&BC9D) jumps to under `\|DISC` (13 x 7 bytes, written by the SD card DOS) |
+| B11F-B15E, B164-B1A3 | The cassette manager's in and out headers: the SD card DOS returns AMSDOS headers there |
 
 ### Lower ROM layout
 

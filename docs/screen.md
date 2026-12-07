@@ -20,11 +20,9 @@ Why:
 - **Cost.** About one conversion per screen byte written. At 28MHz that costs
   less than the CPC's own drawing does at 4MHz.
 
-What it does not cover: a program that pokes the screen directly appears in
-CPC RAM but not on the Next display until something redraws it. A periodic
-or on-demand "dirty" redraw is a later step if this turns out to matter. A
-full redraw already happens on every mode change and on every non-trivial
-screen offset change.
+What the hooks do not cover, a program that writes screen memory itself
+(`POKE`, machine code), is caught by a background resync: see
+[Writes the firmware does not make](#writes-the-firmware-does-not-make).
 
 ## Layer 2 format
 
@@ -87,10 +85,13 @@ columns. It splits runs at the end of a display row and at the 2K wrap.
 | `SCR MODE CLEAR`              | after the clear | `DRV_MODE_CLEAR` (clears Layer 2 directly) |
 | `MC SET MODE`                 | after the Gate Array write | `DRV_MODE_CHECK` (redraw at the next frame if the mode changed) |
 | `MC SET INKS`                 | per pen | `DRV_SET_COLOUR` |
+| `GRA FILL` (6128 `FILL`)      | its two direct screen writes call `nx_fill_put` | `DRV_MIRROR_BYTE` |
 
-Character output (`SCR WRITE CHAR`) and graphics (`GRA LINE`, `PLOT`, `FILL`)
-all end up in `SCR PIXELS` or `SCR FLOOD BOX`, so they need no hooks of
-their own.
+Character output (`SCR WRITE CHAR`) and graphics (`GRA LINE`, `PLOT`) all
+end up in `SCR PIXELS` or `SCR FLOOD BOX`, so they need no hooks of their
+own. `FILL` was the exception: it writes the screen bytes itself, so before
+the `nx_fill_put` hook a filled area appeared in CPC memory but not on the
+Next (found by `tests/basic/gfx.bas`).
 
 ## Hardware scrolling
 
@@ -111,3 +112,48 @@ hardware scroll, about 134,000 T-states at 28MHz. That is slightly more than
 the 300Hz interval, so a tick in about every scroll can be lost. See
 [interrupts](firmware-port.md#2b-interrupts) for how the 300Hz chain is kept
 intact anyway.
+
+## Writes the firmware does not make
+
+`POKE &C000,255`, or machine code drawing sprites, changes CPC screen memory
+without going through a hook. The Next cannot trap memory writes, and
+converting all 16K every frame would cost about three frames of CPU time. So
+the driver keeps a **shadow**: pages 56-57 hold, for each byte of the
+displayed 16K, the value Layer 2 was last drawn from. Every hook updates it
+as it draws (`drv_shadow_put`, `drv_shadow_copy`), and a mode clear clears
+it.
+
+On every 300Hz tick, `drv_sync` (from `DRV_FRAME`) compares the next chunk
+of screen memory with the shadow and redraws the bytes that differ:
+
+| | Bytes per tick | Whole screen | CPU (of 28MHz) |
+|-|----------------|--------------|----------------|
+| Normally | 128 | about 0.43 s | about 4% |
+| For 0.5 s after a difference | 512 | about 0.11 s | about 15% |
+| Redraws per tick, at most | 24 | | |
+
+The compare is about 34 T-states a byte, so even the fast rate adds only
+about 17,000 T-states to a tick (one sixth of the interval between ticks),
+and no ticks are lost. Firmware drawing speed is unchanged: the hooks only
+gain a shadow write (a `NEXTREG` and a store per byte, an `LDIR` per run).
+
+Trade-off: a `POKE` shows up after up to 0.4 s, not at once, and a stream
+of pokes (a program drawing with `POKE`, or a machine code game) updates the
+display about 9 times a second rather than 50. Programs that draw through the
+firmware (`PRINT`, `PLOT`, `DRAW`, `FILL`, `SCR` calls) are not affected:
+they are drawn at once. The redraw reads the 16K the CRTC shows (bank 1 or
+3), whatever RAM configuration is selected.
+
+The rates are `SYNC_SLOW`, `SYNC_FAST`, `SYNC_HOT` and `SYNC_MAXDIFF` in
+`src/next/driver.asm`. `tests/basic/poke.bas` checks the catch-up.
+
+### BASIC's POKE
+
+`POKE` runs with BASIC paged in at &C000. A CPC writes "under" the ROM into
+RAM; the Next has no such thing for &C000-&FFFF, so `POKE &C000,x` wrote into
+the copy of BASIC itself and corrupted it (a `Syntax error` a few pokes
+later). The copy of BASIC in Next memory has one change (`src/main.asm`; the
+ROM file is untouched): POKE's call to evaluate its value becomes a jump to
+`nx_basic_poke` in the RAM shim, which evaluates it the same way and writes
+it with `KL LDIR`, which turns the ROMs off. Machine code started with
+`CALL` already runs with both ROMs off, as on a CPC.

@@ -99,10 +99,12 @@ Line 200 is right after the last displayed CPC line, so the "VSYNC" interrupt
 falls just after the picture, as on a CPC.
 
 - The firmware's IM 1 handler at &0038 is unchanged. Where it reads VSYNC from
-  the PPI, it calls `nx_int_tick` instead. That programs the next line and
-  returns carry on the frame interrupt.
-- `MC WAIT FLYBACK` polls the raster line (NEXTREG $1E/$1F) for lines
-  200-207.
+  the PPI, it calls `nx_int_tick` instead, which works out how many 300Hz
+  ticks have passed and whether the frame tick is one of them.
+- A **copper** list moves the line interrupt on from one table line to the
+  next (`drv_copper_init`; at each table line it writes NEXTREG $22/$23 for
+  the next one, and it restarts every frame).
+- `MC WAIT FLYBACK` (BASIC's `FRAME`) waits for the frame tick: see below.
 
 Two facts about Next line interrupts, from the core source
 (`zxnext.vhd`, `zxula_timing.vhd`), shape all of this:
@@ -110,42 +112,65 @@ Two facts about Next line interrupts, from the core source
 - **The interrupt is a pulse of only 32-36 CPU cycles**, and the acknowledge
   does not hold it. At 28MHz that is about 1/50 of a line. A CPC interrupt
   stays pending until it is taken; a Next one that arrives while interrupts
-  are disabled is simply lost. Driver calls disable interrupts, and so do
-  parts of the firmware.
+  are disabled is simply lost. Driver calls disable interrupts, and so does
+  the firmware, for a few dozen cycles, on every jumpblock call (`RST 1`
+  and friends). A busy BASIC program makes thousands of those a second.
 - **It fires at the end of the line before the programmed line** ("before the
   line is drawn"), so a handler reading the raster usually still sees the
   previous line.
 
-What keeps the 300Hz chain intact:
+What keeps the 300Hz clock right:
 
-1. `nx_int_tick` does not step a phase counter. It reads the raster line,
-   adds one (for the point above) and programs the next table line still
-   ahead of it. A lost interrupt costs one tick, not the rest of the frame.
-   Without the "add one" it reprogrammed the line it had just taken, and the
-   chain ran at 50Hz instead of 300Hz: the keyboard was scanned about 8 times
-   a second, so short key presses were missed.
-2. NEXTREG $C8 bit 1 records that a line interrupt was generated, whether or
+1. **The copper drives the chain.** Up to December 2026 the interrupt handler
+   programmed the next line itself. Then one lost interrupt stopped the chain
+   until the same line came round a frame later: five more ticks gone. In a
+   tight BASIC `FOR` loop the harness showed only 2 of the 6 ticks a frame
+   arriving, and `TIME` ran at a third of its speed (sound and `EVERY`/`AFTER`
+   slowed with it). With the copper, a lost interrupt loses only itself.
+2. **Ticks are counted, not assumed.** `nx_int_tick` reads the raster line,
+   adds one (for the point above) and finds the next table line still ahead.
+   The number of table entries between the one that was due and that one is
+   the number of ticks that have passed, normally 1. The handler
+   (`update_TIME`) runs its per-tick work (TIME, fast ticker, sound,
+   keyboard counter) that many times, and the frame-flyback work once if the
+   frame tick is among them. Only interrupts off for a whole frame lose time,
+   which a CPC also does.
+3. NEXTREG $C8 bit 1 records that a line interrupt was generated, whether or
    not it was taken (core 3.01.09 and later). `nx_int_tick` clears it. On the
    way out of every driver call, `nx_drv` reads it: if it is set, an
    interrupt came and went while interrupts were off, and `nx_drv` delivers it
-   with `RST $38`.
-3. `nx_drv` disables interrupts **before** it stores its call target. The
+   at once with `RST $38` rather than at the next tick.
+4. `nx_drv` disables interrupts **before** it stores its call target. The
    interrupt handler calls `nx_drv` too (keyboard scan, sound, the frame
    hook), so an interrupt in between used to replace the target: a screen
    write could then run the keyboard scan with the caller's registers as its
    buffer pointers, writing over the firmware. That was the MODE 0 hang
    (blank screen, no recovery).
 
-In the test harness, idle, all six lines are taken every frame and the
-keyboard is scanned 50 times a second. While `10 PRINT "HELLO":GOTO 10`
-scrolls, about 75-90% of keyboard scans still happen; the rest are lost
-because a one-row scroll holds interrupts off for longer than one 300Hz
-interval. `TIME` can therefore fall a little behind while the screen scrolls
-fast.
+`tests/basic/time.bas` checks this: 50 `FRAME`s advance `TIME` by 300, and a
+busy `FOR` loop advances it by 6 ticks for every frame the harness ran.
+
+### FRAME (MC WAIT FLYBACK)
+
+On a CPC it waits while the PPI's VSYNC bit is low: it returns during the
+8-line VSYNC. The Next version returns once per frame, between the frame tick
+(line 200) and line 223:
+
+- **Once per frame.** At 28MHz a `FOR ... FRAME ... NEXT` loop gets round three
+  or four times inside an 8-line window, so `FRAME` no longer paced a program
+  at 50Hz. It now remembers the frame it last returned in.
+- **Interrupts stay on.** It used to read the raster with interrupts off,
+  over and over, and lost most of the ticks that came while a program
+  waited. It now reads the raster with interrupts on, and reads again if a
+  tick came in between (the handler also selects NEXTREGs).
+- **A wider window.** The frame tick's own interrupt work can take most of 8
+  lines, so an 8-line window could be over before the handler returned.
 
 The Next's hardware IM 2 mode (NEXTREG $C0) holds interrupts pending until
-serviced, which would remove the loss altogether, but the CPC firmware runs
-in IM 1 and ends its handler with `EI; RET`, not `RETI`.
+serviced, which would remove the loss altogether, but only while the Z80 is
+in IM 2 and only until a `RETI`. The CPC firmware runs in IM 1 and ends its
+handler with `EI; RET`, and CPC programs that set IM 1 themselves would lose
+every interrupt.
 
 ## 2c. Hardware access, replaced or stubbed
 
@@ -154,16 +179,59 @@ in IM 1 and ends its handler with `EI; RET`, not `RETI`.
 | Gate Array ROM/mode (&7Fxx, %10xxxxxx) | high jumpblock, `MC SET MODE`, `MC START PROGRAM` | RAM shim: MMU slots 0-1 / 6-7, and Layer 2 redraw on mode change |
 | Gate Array RAM config (&7Fxx, %11xxxxxx) | `KL BANK SWITCH` | RAM shim: MMU slots 2-5 |
 | Gate Array pens/colours | `MC SET INKS` | `DRV_SET_COLOUR`: Layer 2 palette; border = ULA palette entry 16 |
-| ROM select (&DFxx) | high jumpblock | RAM shim. Every ROM number is BASIC for now (a 6128 with no expansion ROMs) |
+| ROM select (&DFxx) | high jumpblock | RAM shim. ROM 7 is the SD card DOS; every other number is BASIC (a 6128 with no expansion ROMs) |
 | CRTC (&BCxx/&BDxx) | `STARTUP`, `MC SCREEN OFFSET` | init skipped; offset → `DRV_SET_OFFSET` (Layer 2 Y scroll or redraw) |
-| PPI port B (VSYNC, links) | interrupt, `MC WAIT FLYBACK`, machine name | raster line; fixed links |
-| PPI port A/C → AY (sound) | `MC SOUND REGISTER` | `DRV_SOUND_REG`: Next AY 1 via $FFFD/$BFFD. Tone and noise periods scaled ×7/4 (CPC AY 1MHz, Next 1.75MHz), with shadow registers so fine/coarse pairs scale together |
+| PPI port B (VSYNC, links) | interrupt, `MC WAIT FLYBACK`, machine name | tick count and raster line; fixed links |
+| PPI port A/C → AY (sound) | `MC SOUND REGISTER` | `DRV_SOUND_REG`: Next AY 1 via $FFFD/$BFFD, periods rescaled. See [Sound](#3b-sound) |
 | PPI/AY keyboard matrix | `scan_keyboard` | `DRV_KBD_SCAN`, see [keyboard.md](keyboard.md) |
 | Printer (&EFxx) | `MC SEND PRINTER`, `MC BUSY PRINTER` | stub: never busy; each character is accepted and discarded |
-| Cassette (PPI, motor) | `CAS READ`, `CAS WRITE`, `CAS CHECK`, motor | stubs: block read/write fail at once as "break pressed" (A=0, carry clear); motor state remembered only. `LOAD "X"` still prompts "Press PLAY then any key:", then BASIC reports "Broken in"; nothing hangs |
-| FDC (&FB7E/&FB7F) | AMSDOS (not in this ROM set) | not present. Disc access is a later step (an AMSDOS replacement on esxDOS/NextZXOS files) |
+| Cassette (PPI, motor) | `CAS READ`, `CAS WRITE`, `CAS CHECK`, motor | stubs: block read/write fail at once as "break pressed" (A=0, carry clear); motor state remembered only. after `\|TAPE` (the SD card DOS has the jumpblock otherwise), `LOAD "X"` prompts "Press PLAY then any key:", then BASIC reports "Broken in"; nothing hangs |
+| FDC (&FB7E/&FB7F) | AMSDOS (not in this ROM set) | not present. Upper ROM 7 is an AMSDOS replacement on SD card files through esxDOS: see [3c](#3c-sd-card-files) |
 
 The screen is covered in [screen.md](screen.md).
+
+## 3b. Sound
+
+The firmware's sound pack (`SOUND`, `ENV`, `ENT`, `RELEASE`, `SQ`,
+`ON SQ GOSUB`) is unchanged and runs from the 300Hz tick as on a CPC. Only
+the register write at the bottom, `MC SOUND REGISTER`, is replaced, by
+`DRV_SOUND_REG`, which writes the Next's first AY (selected with $FF to
+$FFFD: AY 1, left and right on).
+
+**Clock.** A CPC's AY-3-8912 is clocked at 1MHz; the Next's AYs at 1.75MHz
+(28MHz / 16). Every period is multiplied by 7/4, rounded to the nearest, so
+pitches match a CPC:
+
+| Registers | CPC | Next | Limit |
+|-----------|-----|------|-------|
+| 0-5, tone periods (12 bits) | p | 7p/4 | 4095: CPC periods over 2340 (below about 27Hz) play at 27Hz |
+| 6, noise period (5 bits) | n | 7n/4 | 31: CPC noise periods over 17 all play as 31 |
+| 11-12, envelope period (16 bits) | e | 7e/4 | 65535: CPC periods over 37449 play as 65535 |
+
+The driver keeps a copy of all 16 registers, so that a write to either half
+of a 12- or 16-bit period rescales the whole period and writes both halves.
+Rounding: the CPC's middle C (period 478) becomes 837 (836.5); the error is
+at most half a step of the Next's period, under 0.1% in the musical range.
+
+**Chip and stereo.** `drv_init` sets the sound chips to AY mode (NEXTREG $06
+bits 1-0 = 01; the YM2149 has a different volume curve and a finer envelope)
+and ABC stereo (NEXTREG $08 bit 5 = 0): channel A left, B both, C right, as a
+CPC's stereo socket. The mono settings in NEXTREG $09 are the user's, and
+are left alone.
+
+`tests/basic/sound.bas` plays a scale, a hardware envelope, noise and a
+tone envelope, and checks `SQ`, `RELEASE` and `ON SQ GOSUB`; the harness
+checks the AY values written. `tests/basic/tune.bas` plays a tune on two
+channels kept together by rendezvous: one to listen to on the Next.
+
+## 3c. SD card files
+
+AMSDOS is replaced by `src/next/sddos.asm`, a background ROM in ROM 7 that
+takes over the cassette jumpblock as AMSDOS does, and keeps CPC files with
+AMSDOS headers on the SD card through NextZXOS's esxDOS calls. LOAD, SAVE,
+RUN, CHAIN, MERGE, CAT, OPENIN/OPENOUT and `|DIR`, `|ERA`, `|REN`, `|CD`,
+`|DISC`, `|TAPE` and the rest are described in [sd-card.md](sd-card.md),
+with the way esxDOS is called from under the CPC firmware.
 
 ## Test harness (tools/nexemu)
 
@@ -179,6 +247,8 @@ port uses:
   before, as a 36 T-state pulse that the acknowledge does not clear, with the
   NEXTREG $C8 status bit; 128K display timing (311 lines of 1824 T-states),
   or 48K timing with `-48`;
+- the copper (NEXTREG $60-$63): `WAIT` on a line (the horizontal position is
+  ignored), `MOVE`, `HALT`, and restart every frame;
 - the 8x5 keyboard, driven by a typing script, the GRAPH and INV VIDEO
   extended keys and the NMI button;
 - raster line reads.
@@ -201,8 +271,12 @@ Options:
 | `-t F:text` | type text from frame F (`\n` ENTER, `\e` BREAK, `\I` press or release INV VIDEO, `\G` GRAPH, `\N` the NMI button) |
 | `-k D,G` | for the following `-t`: hold each key D frames, press the next G frames later (default 3,6; D > G overlaps keys) |
 | `-s F:file.ppm` | screenshot at frame F |
-| `-s F:file.ram` | memory dump at frame F (all pages, then the NEXTREGs) |
+| `-s F:file.ram` | memory dump at frame F (all pages, the NEXTREGs, then the 256 Layer 2 palette entries, 2 bytes each) |
+| `-q A,V[,F]` | stop F frames (default 10) after physical RAM byte A first holds V. Screenshots still due are taken at the end; `-s +R:file` is R frames after the trigger |
 | `-Z` | stop, exit status 2, if the program crashes (code running in plain RAM, PC=0, a stray MMU page) |
+| `-R` | with `-Z`: code running in CPC RAM is not a crash (programs that `CALL` machine code) |
+| `-A file` | log AY register writes (`frame register value`, `frame sel v` for chip selects) |
+| `-H dir` | SD card: esxDOS file calls (`RST $08` with ROM 3 in slots 0/1 and DivMMC automap on) work on the files in host folder dir; opens, renames, deletes and errors are logged to stderr (`ESX ...`). Without `-H` every call fails (no device) |
 | `-L T` / `-p T` / `-48` | T-states per line / interrupt pulse length / 48K display timing |
 | `-X addr` | watch writes to a physical RAM address (page*8192+offset) |
 | `-B addr` | print registers whenever PC reaches addr (from the `-E` frame) |
@@ -219,7 +293,23 @@ Options:
 checks that Layer 2 shows exactly what CPC screen memory holds (take the dump
 when nothing is printing: mid-print dumps show the row being drawn).
 `tools/nexemu/findtext.py dump.ram TEXT` checks that typed text reached CPC
-RAM.
+RAM. `tools/nexemu/screentext.py dump.ram build/locobasic.sym` prints the text
+on the CPC screen. `tools/nexemu/cpcscreen.py dump.ram build/locobasic.sym out.png` draws
+CPC screen memory as a CPC would show it, to compare with the Layer 2
+screenshot.
+
+`tools/nexemu/runbas.py prog.bas` types a BASIC program in, runs it and checks
+the result: the program reports through &9F00 (see the script). `make
+basic-tests` (also run by `make smoke`) runs the programs in `tests/basic`:
+
+| Program | Checks |
+|---------|--------|
+| `gfx.bas` (MODE 0, 1, 2) | PLOT/DRAW/DRAWR/MOVE/MOVER, TEST/TESTR/XPOS/YPOS, MASK, ink modes (CHR$(23) and PLOT's 4th parameter), FILL, TAG/TAGOFF, GRAPHICS PEN/PAPER (opaque and transparent), ORIGIN, WINDOW/WINDOW SWAP, CLG, flashing INK with SPEED INK; then Layer 2 = screen memory |
+| `poke.bas` | POKE and machine code (LDIR) into screen memory: Layer 2 catches up within 12 frames |
+| `time.bas` | TIME and FRAME keep 300Hz/50Hz, also in a busy loop |
+| `sound.bas` | SOUND, ENV (hardware envelope), ENT, noise, SQ, RELEASE, ON SQ GOSUB; AY values ×7/4 (`--ay`) |
+| `tune.bas` | two channels with rendezvous |
+| `disc.bas` (`-H` on a folder from `sdfixtures.py`) | OPENOUT/PRINT #9/WRITE #9, OPENIN/LINE INPUT #9/INPUT #9/EOF, SAVE/LOAD ,B (own and other address), a header written by another program, \|REN, \|ERA, DERR 146, SAVE and LOAD of the screen (then Layer 2 = screen memory), CHAIN MERGE of a &1A-padded ASCII file, SAVE ,A, \|CD and a folder in a name, CAT, \|DIR with a pattern, SAVE then CHAIN into it, CHAIN of an ASCII program |
 
 What it showed working:
 

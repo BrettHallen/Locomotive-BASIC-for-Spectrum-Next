@@ -2,7 +2,8 @@
  *
  * Only what this project uses: Z80 + NEXTREG, MMU slots, Layer 2 640x256x4
  * (palette, Y scroll, clip, write-paging for 0-16K), line/ULA interrupts,
- * 8x5 keyboard, AY register writes. No ROMs, no ULA screen, no DivMMC.
+ * 8x5 keyboard, AY register writes, copper (WAIT on lines, MOVE). No ROMs,
+ * no ULA screen; DivMMC only as the esxDOS file calls (-H).
  *
  * usage: nexemu file.nex [options]
  *   -f N            run N frames (default 200)
@@ -13,10 +14,14 @@
  *   -s F:file.ppm   save a screenshot after frame F (file.ram: memory dump)
  *   -Z              stop with exit status 2 if the program crashes
  *   -R              with -Z: code running in CPC RAM is not a crash
+ *   -A file         log AY writes: 'frame register value' ('frame sel v' for
+ *                   chip selects)
  *   -q A,V[,F]      quit F frames (default 10) after physical RAM byte A
  *                   (page*8192+offset) first holds V; screenshots still due
  *                   are taken at the end; -s +R:file is R frames after it
  *   -T              print the last PCs and registers at exit
+ *   -H dir          SD card: esxDOS calls (RST $08 with ROM 3 in slots 0/1 and
+ *                   DivMMC automap on) work on files in host folder dir
  * Debugging and timing options are listed in docs/firmware-port.md.
  *
  * Interrupts follow the core source: a line interrupt fires at pixel clock
@@ -27,6 +32,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <dirent.h>
+#include <ctype.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <fnmatch.h>
 
 #define PAGES 224
 static int LINE_T = 1824;
@@ -47,6 +58,8 @@ typedef struct {
     int line, tline;
     int intpend, intacc, lifired;      /* INT pulse T-states left; taken during this pulse */
     uint8_t intstatus;        /* NR $C8: bit 1 line, bit 0 ULA interrupt seen */
+    uint16_t cop[1024];       /* copper list (NR $60-$63), run at the start of each line */
+    int cop_addr, cop_pc; uint8_t cop_stored;
     uint8_t ayreg, ay[16];
     uint16_t l2pal[256];      /* 9-bit */
     uint16_t ulapal[256];
@@ -70,6 +83,7 @@ static int crashed = 0;      /* -Z stopped the run: exit status 2 */
 static int ram_pc_ok = 0;   /* -R: running code in CPC RAM is allowed (CALL tests) */
 static int stopzero = 0, mmu_bad = 0, tracen = 64, eitrace = 0, bpaddr = -1;   /* -Z: stop when PC reaches 0 after boot */
 static long pwatch = -1;
+static FILE *aylog;   /* -A: AY register writes */
 static long qaddr = -1; static int qval = 0, qextra = 10, qframe = -1;   /* -q */   /* -X: physical RAM address (page*8192+offset) to watch */
 static void mwr(void *c, uint16_t a, uint8_t v) {
     M *m = c;
@@ -87,7 +101,9 @@ static void mwr(void *c, uint16_t a, uint8_t v) {
 }
 static void nrw(void *c, uint8_t r, uint8_t v) {
     M *m = c;
-    if (r >= 0x50 && r <= 0x57 && m->frame > 10 && (v < 16 || v >= 64)) fprintf(stderr, "MMU%d=%d pc=%04x[%d] sp=%04x f=%llu line=%d\n", r - 0x50, v, m->cpu.pc, m->nr[0x50 + (m->cpu.pc >> 13)], m->cpu.sp, (unsigned long long)m->frame, m->line), mmu_bad = 1;
+    /* esxDOS calls map bank 5 (pages 10/11) into slots 2/3 and bank 0 into 6/7 */
+    int esxmap = ((r == 0x52 || r == 0x53) && (v == 10 || v == 11)) || ((r == 0x56 || r == 0x57) && v < 2);
+    if (r >= 0x50 && r <= 0x57 && m->frame > 10 && (v < 16 || v >= 64) && !esxmap) fprintf(stderr, "MMU%d=%d pc=%04x[%d] sp=%04x f=%llu line=%d\n", r - 0x50, v, m->cpu.pc, m->nr[0x50 + (m->cpu.pc >> 13)], m->cpu.sp, (unsigned long long)m->frame, m->line), mmu_bad = 1;
     switch (r) {
     case 0x18: m->clip[m->clip_idx & 3] = v; m->clip_idx = (m->clip_idx + 1) & 3; break;
     case 0x1c: if (v & 1) m->clip_idx = 0; break;
@@ -109,6 +125,19 @@ static void nrw(void *c, uint8_t r, uint8_t v) {
         break; }
     case 0x40: m->pal_first_done = 0; break;
     case 0xc8: m->intstatus &= ~v; return;
+    case 0x8e: m->nr[0x50] = m->nr[0x51] = 0xff; break;   /* ROM (3) into slots 0/1 */
+    case 0x60:   /* copper 8-bit write: even address = MSB */
+        if (m->cop_addr & 1) m->cop[(m->cop_addr >> 1) & 1023] = (m->cop[(m->cop_addr >> 1) & 1023] & 0xff00) | v;
+        else m->cop[(m->cop_addr >> 1) & 1023] = (m->cop[(m->cop_addr >> 1) & 1023] & 0xff) | v << 8;
+        m->cop_addr = (m->cop_addr + 1) & 2047; return;
+    case 0x63:   /* copper 16-bit write: MSB stored, written with the LSB */
+        if (!(m->cop_addr & 1)) m->cop_stored = v;
+        else m->cop[(m->cop_addr >> 1) & 1023] = m->cop_stored << 8 | v;
+        m->cop_addr = (m->cop_addr + 1) & 2047; return;
+    case 0x61: m->cop_addr = (m->cop_addr & 0x700) | v; break;
+    case 0x62: m->cop_addr = (m->cop_addr & 0xff) | (v & 7) << 8;
+        if ((v & 0xc0) && (v & 0xc0) != 0x80) m->cop_pc = 0;
+        break;
     }
     if (r != 0x18) m->nr[r] = v;
     if (r == 0x40) m->nr[0x40] = v;
@@ -143,8 +172,8 @@ static void pout(void *c, uint16_t p, uint8_t v) {
     if (p == 0x243b) { m->nrsel = v; return; }
     if (p == 0x253b) { nrw(m, m->nrsel, v); return; }
     if (p == 0x123b) { if (!(v & 0x10)) m->p123b = v; return; }
-    if ((p & 0xc002) == 0xc000) { m->ayreg = v; return; }
-    if ((p & 0xc002) == 0x8000) { m->ay[m->ayreg & 15] = v; return; }
+    if ((p & 0xc002) == 0xc000) { if ((v & 0x9c) == 0x9c) { if (aylog) fprintf(aylog, "%llu sel %02x\n", (unsigned long long)m->frame, v); } else m->ayreg = v; return; }
+    if ((p & 0xc002) == 0x8000) { m->ay[m->ayreg & 15] = v; if (aylog) fprintf(aylog, "%llu %d %d\n", (unsigned long long)m->frame, m->ayreg & 15, v); return; }
     if ((p & 1) == 0) { m->border = v & 7; return; }
 }
 
@@ -193,11 +222,235 @@ static void shot(M *m, const char *fn) {
     fclose(f);
 }
 
+/* ---- esxDOS file calls (-H): NextZXOS API as documented in
+   NextZXOS_and_esxDOS_APIs.pdf. Paths are FAT-like: case-insensitive, '/'
+   or '\' separators, relative to the current directory of the one drive. */
+static char *esx_root;                 /* host folder */
+static char esx_cwd[512] = "/";        /* current directory, '/'-separated */
+static long esx_calls;
+typedef struct { FILE *f; int dir, filter; char **names; int n, pos; char path[1024], wild[64]; } EsxH;
+static EsxH esxh[16];
+
+static int esx_cmp(const void *a, const void *b) { return strcasecmp(*(char **)a, *(char **)b); }
+/* the 8.3 name F_READDIR returns for a host name (short-name mode) */
+static void esx_short(const char *n, char *o) {
+    const char *dot = strrchr(n, '.');
+    int bl = dot && dot != n ? (int)(dot - n) : (int)strlen(n), el = dot && dot != n ? (int)strlen(dot + 1) : 0;
+    int ok = bl >= 1 && bl <= 8 && el <= 3 && !strchr(n, ' ');
+    for (int i = 0; ok && i < bl; i++) if (n[i] == '.') ok = 0;
+    if (ok || !strcmp(n, ".") || !strcmp(n, "..")) { for (; *n; n++) *o++ = toupper((unsigned char)*n); *o = 0; return; }
+    int k = 0;
+    for (int i = 0; i < bl && k < 6; i++) if (isalnum((unsigned char)n[i])) o[k++] = toupper((unsigned char)n[i]);
+    o[k++] = '~'; o[k++] = '1';
+    if (el) { o[k++] = '.'; for (int i = 0; i < el && i < 3; i++) o[k++] = toupper((unsigned char)dot[1 + i]); }
+    o[k] = 0;
+}
+/* host path for a FAT path; the last part may not exist (then it is used as
+   given). Returns 0 if a directory on the way does not exist. */
+static int esx_path(const char *fat, char *host, int *exists) {
+    char p[1024];
+    if (fat[0] == '/' || fat[0] == '\\') snprintf(p, sizeof p, "%s", fat);
+    else snprintf(p, sizeof p, "%s/%s", esx_cwd, fat);
+    if (strlen(p) > 2 && p[1] == ':') memmove(p, p + 2, strlen(p + 2) + 1);   /* drive letter */
+    strcpy(host, esx_root);
+    char *save, *part = strtok_r(p, "/\\", &save);
+    *exists = 1;
+    while (part) {
+        char *next = strtok_r(0, "/\\", &save);
+        if (!strcmp(part, ".")) { part = next; continue; }
+        if (!strcmp(part, "..")) { char *s = strrchr(host, '/'); if (s && strlen(host) > strlen(esx_root)) *s = 0; part = next; continue; }
+        DIR *d = opendir(host);
+        char found[256] = "";
+        if (d) {
+            struct dirent *e;
+            while ((e = readdir(d))) {
+                char sn[16]; esx_short(e->d_name, sn);
+                if (!strcasecmp(e->d_name, part) || !strcasecmp(sn, part)) { snprintf(found, sizeof found, "%s", e->d_name); break; }
+            }
+            closedir(d);
+        }
+        strcat(host, "/");
+        if (found[0]) strcat(host, found);
+        else { strcat(host, part); *exists = 0; if (next) return 0; }
+        part = next;
+    }
+    return 1;
+}
+static void esx_str(M *m, uint16_t a, char *o, int max) {
+    int i = 0;
+    for (; i < max - 1; i++) { uint8_t c = mrd(m, a + i); if (!c || c == 0xff) break; o[i] = c; }
+    o[i] = 0;
+}
+static int esx_free(void) { for (int i = 0; i < 16; i++) if (!esxh[i].f && !esxh[i].dir) return i; return -1; }
+static void esx_stat_buf(M *m, uint16_t a, struct stat *st) {
+    mwr(m, a, '*'); mwr(m, a + 1, 0x81); mwr(m, a + 2, S_ISDIR(st->st_mode) ? 0x10 : 0x20);
+    for (int i = 3; i < 7; i++) mwr(m, a + i, 0);
+    for (int i = 0; i < 4; i++) mwr(m, a + 7 + i, (uint8_t)(st->st_size >> (8 * i)));
+}
+/* One call: function fn, registers as the Z80 left them. Sets the result. */
+static void esx_call(M *m, uint8_t fn) {
+    z80 *z = &m->cpu;
+    int err = 0, h = z->a;
+    uint16_t bc = z->b << 8 | z->c, de = z->d << 8 | z->e;
+    char name[512], host[1024], host2[1024];
+    int ex;
+    esx_calls++;
+    switch (fn) {
+    case 0x89: z->a = 2 << 3; break;                        /* M_GETSETDRV: C: */
+    case 0x9a: {                                            /* F_OPEN */
+        esx_str(m, z->ix, name, sizeof name);
+        int mode = z->b, act = mode & 0x0c, slot = esx_free();
+        if (slot < 0) { err = 12; break; }
+        if (!esx_path(name, host, &ex)) { err = 5; break; }
+        struct stat st;
+        if (ex && !stat(host, &st) && S_ISDIR(st.st_mode)) { err = 16; break; }
+        if (act == 0x00 && !ex) { err = 5; break; }
+        if (act == 0x04 && ex) { err = 18; break; }
+        const char *fm = act == 0x0c ? ((mode & 1) ? "w+b" : "wb") : !ex ? ((mode & 1) ? "w+b" : "wb") : (mode & 2) ? "r+b" : "rb";
+        FILE *f = fopen(host, fm);
+        if (!f) { err = 8; break; }
+        esxh[slot].f = f; snprintf(esxh[slot].path, sizeof esxh[slot].path, "%s", host);
+        z->a = slot + 1;
+        fprintf(stderr, "ESX open %s mode %02x -> %d\n", name, mode, slot + 1);
+        break; }
+    case 0x9b:                                              /* F_CLOSE (file or dir) */
+        if (h < 1 || h > 16 || (!esxh[h - 1].f && !esxh[h - 1].dir)) { err = 13; break; }
+        if (esxh[h - 1].f) fclose(esxh[h - 1].f);
+        for (int i = 0; i < esxh[h - 1].n; i++) free(esxh[h - 1].names[i]);
+        free(esxh[h - 1].names);
+        memset(&esxh[h - 1], 0, sizeof esxh[0]);
+        z->a = 0; break;
+    case 0x9c: if (h < 1 || h > 16 || !esxh[h - 1].f) err = 13; else fflush(esxh[h - 1].f); break;   /* F_SYNC */
+    case 0x9d: case 0x9e: {                                 /* F_READ, F_WRITE */
+        if (h < 1 || h > 16 || !esxh[h - 1].f) { err = 13; z->b = z->c = 0; break; }
+        FILE *f = esxh[h - 1].f;
+        static uint8_t buf[65536];
+        size_t n;
+        fseek(f, 0, SEEK_CUR);
+        if (fn == 0x9d) { n = fread(buf, 1, bc, f); for (size_t i = 0; i < n; i++) mwr(m, z->ix + i, buf[i]); }
+        else { for (size_t i = 0; i < bc; i++) buf[i] = mrd(m, z->ix + i); n = fwrite(buf, 1, bc, f); if (n < bc) err = 9; }
+        z->b = n >> 8; z->c = n & 0xff; z->d = z->b; z->e = z->c;
+        uint16_t hl = z->ix + n; z->h = hl >> 8; z->l = hl & 0xff;
+        break; }
+    case 0x9f: {                                            /* F_SEEK */
+        if (h < 1 || h > 16 || !esxh[h - 1].f) { err = 13; break; }
+        FILE *f = esxh[h - 1].f;
+        long off = (long)bc << 16 | de, pos = ftell(f), size;
+        fseek(f, 0, SEEK_END); size = ftell(f);
+        int md = z->ix & 0xff;
+        pos = md == 0 ? off : md == 1 ? pos + off : pos - off;
+        if (pos < 0) pos = 0;
+        if (pos > size) pos = size;
+        fseek(f, pos, SEEK_SET);
+        z->b = pos >> 24; z->c = pos >> 16; z->d = pos >> 8; z->e = pos;
+        break; }
+    case 0xa1: case 0xac: {                                 /* F_FSTAT, F_STAT */
+        struct stat st;
+        if (fn == 0xa1) {
+            if (h < 1 || h > 16 || !esxh[h - 1].f) { err = 13; break; }
+            fflush(esxh[h - 1].f);
+            fstat(fileno(esxh[h - 1].f), &st);
+            esx_stat_buf(m, z->ix, &st);
+        } else {
+            esx_str(m, z->ix, name, sizeof name);
+            if (!esx_path(name, host, &ex) || !ex || stat(host, &st)) { err = 5; break; }
+            esx_stat_buf(m, de, &st);
+        }
+        break; }
+    case 0xa3: {                                            /* F_OPENDIR */
+        esx_str(m, z->ix, name, sizeof name);
+        int slot = esx_free();
+        if (slot < 0) { err = 12; break; }
+        if (!esx_path(name[0] ? name : ".", host, &ex) || !ex) { err = 5; break; }
+        DIR *d = opendir(host);
+        if (!d) { err = 17; break; }
+        EsxH *e = &esxh[slot];
+        memset(e, 0, sizeof *e);
+        e->dir = 1; snprintf(e->path, sizeof e->path, "%s", host);
+        /* B $20: wildcard in DE; B $80: C = filter: $80 no files, $40 no dirs, $20 no dots */
+        if (z->b & 0x20) esx_str(m, de, e->wild, sizeof e->wild);
+        e->filter = (z->b & 0x80) ? z->c : 0;
+        struct dirent *de2;
+        while ((de2 = readdir(d))) {
+            char sn[16]; esx_short(de2->d_name, sn);
+            int isdot = !strcmp(de2->d_name, ".") || !strcmp(de2->d_name, "..");
+            if (isdot) { if ((e->filter & 0x20) || strlen(host) <= strlen(esx_root) + 1) continue; }
+            else if (de2->d_name[0] == '.') continue;
+            if (e->wild[0] && !isdot) {
+                char pat[64]; snprintf(pat, sizeof pat, "%s", e->wild);
+                char nm[20]; snprintf(nm, sizeof nm, "%s%s", sn, strchr(sn, '.') ? "" : ".");
+                size_t pl = strlen(pat);
+                if (pl > 2 && !strcmp(pat + pl - 2, ".*")) { }   /* NAME.* also matches NAME */
+                if (fnmatch(pat, nm, FNM_CASEFOLD) && fnmatch(pat, sn, FNM_CASEFOLD)) continue;
+            }
+            {   char hp[1024]; struct stat st2; snprintf(hp, sizeof hp, "%s/%s", host, de2->d_name);
+                if (!stat(hp, &st2) && !isdot) {
+                    if (S_ISDIR(st2.st_mode) && (e->filter & 0x40)) continue;
+                    if (!S_ISDIR(st2.st_mode) && (e->filter & 0x80)) continue;
+                } }
+            e->names = realloc(e->names, (e->n + 1) * sizeof *e->names);
+            e->names[e->n++] = strdup(de2->d_name);
+        }
+        closedir(d);
+        qsort(e->names, e->n, sizeof *e->names, esx_cmp);
+        z->a = slot + 1;
+        break; }
+    case 0xa4: {                                            /* F_READDIR, short names */
+        if (h < 1 || h > 16 || !esxh[h - 1].dir) { err = 13; break; }
+        EsxH *e = &esxh[h - 1];
+        if (e->pos >= e->n) { z->a = 0; break; }
+        const char *n = e->names[e->pos++];
+        struct stat st;
+        snprintf(host, sizeof host, "%s/%s", e->path, n);
+        stat(host, &st);
+        char sn[16]; esx_short(n, sn);
+        uint16_t a = z->ix;
+        mwr(m, a++, S_ISDIR(st.st_mode) ? 0x10 : 0x20);
+        for (char *p = sn; *p; p++) mwr(m, a++, *p);
+        mwr(m, a++, 0);
+        for (int i = 0; i < 4; i++) mwr(m, a++, 0);
+        for (int i = 0; i < 4; i++) mwr(m, a++, (uint8_t)(st.st_size >> (8 * i)));
+        z->a = 1;
+        break; }
+    case 0xa8: {                                            /* F_GETCWD */
+        uint16_t a = z->ix;
+        for (char *p = esx_cwd; *p; p++) mwr(m, a++, *p);
+        mwr(m, a, 0);
+        break; }
+    case 0xa9: {                                            /* F_CHDIR */
+        esx_str(m, z->ix, name, sizeof name);
+        struct stat st;
+        if (!esx_path(name, host, &ex) || !ex || stat(host, &st) || !S_ISDIR(st.st_mode)) { err = 5; break; }
+        if (strlen(host) <= strlen(esx_root)) strcpy(esx_cwd, "/");
+        else snprintf(esx_cwd, sizeof esx_cwd, "%s/", host + strlen(esx_root));
+        break; }
+    case 0xad: {                                            /* F_UNLINK */
+        esx_str(m, z->ix, name, sizeof name);
+        if (!esx_path(name, host, &ex) || !ex) { err = 5; break; }
+        if (unlink(host)) err = 8;
+        fprintf(stderr, "ESX unlink %s\n", name);
+        break; }
+    case 0xb0: {                                            /* F_RENAME */
+        char n2[512];
+        esx_str(m, z->ix, name, sizeof name);
+        esx_str(m, de, n2, sizeof n2);
+        if (!esx_path(name, host, &ex) || !ex) { err = 5; break; }
+        if (!esx_path(n2, host2, &ex)) { err = 5; break; }
+        if (ex) { err = 18; break; }
+        if (rename(host, host2)) err = 8;
+        fprintf(stderr, "ESX rename %s %s\n", name, n2);
+        break; }
+    case 0xb1: z->b = 0; z->c = 1; z->d = 0; z->e = 0; break;   /* F_GETFREE: 32MB */
+    default: err = 22; fprintf(stderr, "ESX call %02x not emulated\n", fn);
+    }
+    if (err) { z->a = err; z->f |= 1; fprintf(stderr, "ESX call %02x: error %d\n", fn, err); } else z->f &= ~1;
+}
+
 /* ---- keyboard script ---- */
 typedef struct { int row, bit; } K;
 static int zxkey(char ch, K *k, int *n) {
     static const char *rows[8] = { "\001zxcv", "asdfg", "qwert", "12345", "09876", "poiuy", "\nlkjh", " \002mnb" };
-    const char *sym = "\"p:z;o,n.m=l+k-j*b/v(8)9<r>t?c!1$4#3&6'7_0@2^h";
+    const char *sym = "\"p:z;o,n.m=l+k-j*b/v(8)9<r>t?c!1$4#3&6'7_0@2^h|s\\d{f}g[y]u";
     *n = 0;
     char c = ch;
     if (c == 27) { k[0] = (K){0, 0}; k[1] = (K){7, 0}; *n = 2; return 1; }   /* CAPS SHIFT + SPACE (BREAK) */
@@ -224,6 +477,7 @@ int main(int argc, char **argv) {
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "-f")) frames = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-T")) trace = 1;
+        else if (!strcmp(argv[i], "-H")) esx_root = argv[++i];
         else if (!strcmp(argv[i], "-N")) tracen = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-S")) tstart = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-P")) prof = 1;
@@ -231,6 +485,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "-C")) pccount = strtol(argv[++i], 0, 16);
         else if (!strcmp(argv[i], "-Z")) stopzero = 1;
         else if (!strcmp(argv[i], "-R")) ram_pc_ok = 1;
+        else if (!strcmp(argv[i], "-A")) { aylog = fopen(argv[++i], "w"); if (!aylog) { perror(argv[i]); return 1; } }
         else if (!strcmp(argv[i], "-B")) bpaddr = strtol(argv[++i], 0, 16);
         else if (!strcmp(argv[i], "-E")) eitrace = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-L")) LINE_T = atoi(argv[++i]);
@@ -293,7 +548,14 @@ int main(int argc, char **argv) {
         }
         if (z->pc == bpaddr && (int)m.frame >= eitrace) fprintf(stderr, "BP %04x[%d] f=%llu line=%d AF=%02x%02x BC=%02x%02x DE=%02x%02x HL=%02x%02x SP=%04x (sp)=%02x%02x %02x%02x %02x%02x %02x%02x\n", z->pc, m.nr[0x50 + (z->pc >> 13)], (unsigned long long)m.frame, m.line, z->a, z->f, z->b, z->c, z->d, z->e, z->h, z->l, z->sp, mrd(&m, z->sp + 1), mrd(&m, z->sp), mrd(&m, z->sp + 3), mrd(&m, z->sp + 2), mrd(&m, z->sp + 5), mrd(&m, z->sp + 4), mrd(&m, z->sp + 7), mrd(&m, z->sp + 6));
         if (stopzero && mmu_bad) { crashed = 1; break; }
-        if (stopzero && !ram_pc_ok && m.frame > 10 && ((z->pc >= 0x4000 && z->pc < 0xab00) || (z->pc >= 0x40 && z->pc < 0x4000 && m.nr[0x50] == 32))) { fprintf(stderr, "PC in RAM %04x at frame %llu line %d\n", z->pc, (unsigned long long)m.frame, m.line); crashed = 1; break; }
+        if (z->pc == 0x0008 && m.nr[0x50] == 0xff && (m.nr[0x0a] & 0x10)) {   /* esxDOS: RST $08 ; DEFB fn */
+            uint16_t ret = mrd(&m, z->sp) | mrd(&m, z->sp + 1) << 8;
+            uint8_t fn = mrd(&m, ret);
+            if (esx_root) esx_call(&m, fn); else { z->a = 14; z->f |= 1; }   /* no SD card: no such device */
+            z->sp += 2; z->pc = ret + 1;
+            continue;
+        }
+        if (stopzero && !ram_pc_ok && m.frame > 10 && !(z->pc >= 0x4000 && z->pc < 0x6000 && m.nr[0x52] == 10) && ((z->pc >= 0x4000 && z->pc < 0xab00) || (z->pc >= 0x40 && z->pc < 0x4000 && m.nr[0x50] == 32))) { fprintf(stderr, "PC in RAM %04x at frame %llu line %d\n", z->pc, (unsigned long long)m.frame, m.line); crashed = 1; break; }
         if (stopzero && z->pc == 0 && m.frame > 10) { fprintf(stderr, "PC=0 at frame %llu line %d\n", (unsigned long long)m.frame, m.line); crashed = 1; break; }
         int previff = z->iff1; uint16_t prevpc = z->pc; uint8_t prevpg = m.nr[0x50 + (z->pc >> 13)];
         int t = z80_step(z);
@@ -346,6 +608,14 @@ int main(int argc, char **argv) {
                 for (int r = 0; qframe >= 0 && r < nrshots; r++) if ((int)m.frame == qframe + rshots[r].frame) shot(&m, rshots[r].file);
             }
             m.lifired = 0;
+            if (m.line == 0 && (m.nr[0x62] & 0xc0) == 0xc0) m.cop_pc = 0;   /* mode 11: restart each frame */
+            while (m.nr[0x62] & 0xc0) {   /* copper: WAITs on the line only (hpos is taken as 0) */
+                uint16_t ins = m.cop[m.cop_pc & 1023];
+                if (ins == 0xffff) break;
+                if (ins & 0x8000) { if ((ins & 0x1ff) != m.line) break; m.cop_pc++; }
+                else { nrw(&m, (ins >> 8) & 0x7f, ins & 0xff); m.cop_pc++; }
+                if (m.cop_pc >= 1024) break;
+            }
             if (!(m.nr[0x22] & 4) && m.line == 0) { m.intpend = pulse_t; m.intacc = 0; m.intstatus |= 1; }
         }
     }
@@ -355,6 +625,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 8; i++) fprintf(stderr, "%d%c", m.nr[0x50 + i], i < 7 ? ',' : '\n');
     fprintf(stderr, "interrupts: %ld taken, %ld lost, %ld taken twice\n", ints_ok, ints_lost, ints_again);
     fprintf(stderr, "NR06=%02x\n", m.nr[0x06]);
+    if (esx_calls) fprintf(stderr, "esxDOS calls: %ld\n", esx_calls);
     for (int i = 0; i < 512; i++) if (linehist[i]) fprintf(stderr, "line %d: %ld\n", i, linehist[i]);
     if (pccount >= 0) fprintf(stderr, "PC %04x reached %ld times\n", pccount, pchits);
     if (prof) {   /* top 40 4-byte buckets */
