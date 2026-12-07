@@ -1139,7 +1139,11 @@ _gra_fill_sub_3_8:                ;{{Addr=$1afc Code Calls/jump count: 1 Data us
         djnz    _gra_fill_sub_3_14;{{1b00:1004}}  (+&04)
         jr      nc,_gra_fill_sub_5_5;{{1b02:3047}}  (+&47)
         xor     (hl)              ;{{1b04:ae}}
+        IFDEF NEXT
+        call    nx_fill_put       ; write and copy into Layer 2
+        ELSE
         ld      (hl),a            ;{{1b05:77}}
+        ENDIF
 _gra_fill_sub_3_14:               ;{{Addr=$1b06 Code Calls/jump count: 1 Data use count: 0}}
         jr      c,_gra_fill_sub_5_5;{{1b06:3843}}  (+&43)
         ex      (sp),hl           ;{{1b08:e3}}
@@ -1165,7 +1169,11 @@ _gra_fill_sub_3_28:               ;{{Addr=$1b1f Code Calls/jump count: 1 Data us
         call    gra_fill_sub_4    ;{{1b28:cd341b}}
         jr      z,_gra_fill_sub_5_5;{{1b2b:281e}}  (+&1e)
         xor     (hl)              ;{{1b2d:ae}}
+        IFDEF NEXT
+        call    nx_fill_put       ; write and copy into Layer 2
+        ELSE
         ld      (hl),a            ;{{1b2e:77}}
+        ENDIF
         ex      (sp),hl           ;{{1b2f:e3}}
         dec     hl                ;{{1b30:2b}}
         ex      (sp),hl           ;{{1b31:e3}}
@@ -1173,6 +1181,13 @@ _gra_fill_sub_3_28:               ;{{Addr=$1b1f Code Calls/jump count: 1 Data us
 
 ;;==================================================================================
 ;; gra fill sub 4
+
+        IFDEF NEXT
+;; FILL writes the screen itself rather than through SCR PIXELS
+nx_fill_put:
+        ld      (hl),a
+        jp      nx_d_mirror_byte  ; keeps all registers and flags
+        ENDIF
 
 gra_fill_sub_4:                   ;{{Addr=$1b34 Code Calls/jump count: 3 Data use count: 0}}
         ld      a,(GRAPHICS_PEN)  ;{{1b34:3aa3b6}}  graphics pen

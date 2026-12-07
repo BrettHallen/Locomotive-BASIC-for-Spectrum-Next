@@ -6,6 +6,7 @@ NX_PG_RAM       EQU 32          ; CPC RAM bank n (16K) = pages 32+2n, 33+2n (ban
 NX_PG_FW        EQU 48          ; ported firmware (lower ROM), 2 pages
 NX_PG_BASIC     EQU 50          ; BASIC 1.1 (upper ROM 0), 2 pages
 NX_PG_DRV       EQU 52          ; Next driver page (runs in slot 1, $2000-$3FFF)
+NX_PG_SHADOW    EQU 56          ; 2 pages: what Layer 2 shows of each CPC screen byte
 NX_PG_L2        EQU 16          ; Layer 2 640x256x4: pages 16-25 (16K banks 8-12)
 NX_L2_BANK16    EQU 8           ; Layer 2 start, as a 16K bank number (NR $12)
 NX_RAM_BANK16   EQU 16          ; CPC RAM bank 0 as a 16K bank number (NR $13)
@@ -30,12 +31,12 @@ DRV_MODE_CLEAR  EQU $2018
 DRV_FRAME       EQU $201b
 
 ;; ---- Next registers ----------------------------------------------------------
+NR_MACHINE      EQU $03         ; read: bits 6-4 display timing
 NR_PERIPH1      EQU $05
-NR_PERIPH2      EQU $06         ; bit 4 DRIVE button NMI, bit 3 M1 (NMI) button NMI
+NR_PERIPH2      EQU $06         ; bit 4 DRIVE button NMI, bit 3 M1 (NMI) button NMI enable
 NR_TURBO        EQU $07
 NR_PERIPH3      EQU $08
 NR_PERIPH5      EQU $0a
-NR_CORE_BOOT    EQU $10         ; read: bit 1 DRIVE button, bit 0 M1 (NMI) button held
 NR_L2_BANK      EQU $12
 NR_L2_SHADOW    EQU $13
 NR_TRANSP       EQU $14
@@ -59,6 +60,7 @@ NR_TILEMAP_CTRL EQU $6b
 NR_L2_CTRL      EQU $70
 NR_L2_XOFS_MSB  EQU $71
 NR_EXTKEYS0     EQU $b0
+NR_INT_STATUS0  EQU $c8         ; bit 1: a line interrupt was generated (write 1 to clear)
 NR_EXTKEYS1     EQU $b1
 
 PORT_NR_SEL     EQU $243b

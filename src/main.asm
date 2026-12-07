@@ -25,6 +25,14 @@ fw_end:
         MMU 6 7, NX_PG_BASIC, $c000
         ORG $c000
         INCBIN "../roms/basic11.rom", 0, $4000
+        ;; The one change to the copy of BASIC in Next memory (the ROM file is
+        ;; not touched): POKE writes with BASIC paged in at &C000, which on a
+        ;; CPC still reaches RAM but on the Next would overwrite BASIC itself.
+        ;; Its 'call eval byte' becomes a jump to nx_basic_poke in the RAM
+        ;; shim, which does the same and then writes through KL LDIR.
+        ASSERT {b $f213} == $cd && {$f214} == $f23f && {$f216} == $12d1
+        ORG $f213
+        jp      nx_basic_poke
 
 ;; ---- Next driver page ------------------------------------------------------------
         MMU 1, NX_PG_DRV, $2000

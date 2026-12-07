@@ -385,9 +385,7 @@ MC_WAIT_FLYBACK:                  ;{{Addr=$07b4 Code Calls/jump count: 3 Data us
         push    bc                ;{{07b5:c5}}
 
         IFDEF NEXT
-_mc_wait_flyback_next:
-        call    nx_vsync_test
-        jr      nc,_mc_wait_flyback_next
+        call    nx_wait_flyback
         ELSE
         ld      b,$f5             ;{{07b6:06f5}}  PPI port B I/O address
 _mc_wait_flyback_3:               ;{{Addr=$07b8 Code Calls/jump count: 1 Data use count: 0}}

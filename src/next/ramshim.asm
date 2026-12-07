@@ -70,6 +70,19 @@ nx_rst6_tail:
         call    nx_ga_out_c
         jp      $002e
 
+;; BASIC's POKE (patched in main.asm): 'POKE address,byte' must reach RAM even
+;; at &C000-&FFFF, where BASIC itself is paged in while it runs.
+nx_basic_poke:
+        call    $f23f             ; BASIC: evaluate ',byte' -> A
+        pop     de                ; the address
+        push    hl                ; BASIC's parser position
+        ld      hl,nx_poke_val
+        ld      (hl),a
+        ld      bc,1
+        call    $b91b             ; KL LDIR: copy with the ROMs off
+        pop     hl
+        ret
+
 ;; ---- variables ----
 nx_ga_state:    defb $89          ; last Gate Array ROM/mode value
 nx_urom_pg:     defb NX_PG_BASIC  ; page of the selected upper ROM
@@ -79,11 +92,15 @@ RAM_bank_number_next: defb 0
 nx_iff:         defb 0
 nx_tgt:         defw 0
 nx_int_next:    defb 0
+nx_int_prev:    defb 0
+nx_ticks:       defb 1            ; 300Hz ticks for the interrupt handler to run
 nx_line_tab:    defw 0
 nx_cas_motor:   defb 0
-nx_drv_l0:      defw 0
 nx_best_d:      defw 0
 nx_frame_lines: defw 312
+nx_poke_val:    defb 0
+nx_frame_count: defb 0            ; +1 at every frame (VSYNC) tick
+nx_flyback_frame: defb $ff        ; frame in which MC WAIT FLYBACK last returned
 nx_ramshim_end:
         ASSERT nx_ramshim_end <= NX_RAM + NX_RAM_SIZE
         ENT

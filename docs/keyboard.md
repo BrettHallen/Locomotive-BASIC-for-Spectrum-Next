@@ -82,18 +82,21 @@ directly:
 | DELETE  | DEL |
 | EDIT    | COPY |
 | BREAK   | ESC |
-| INV VIDEO | TAB |
+| INV VIDEO | held: the CPC function keypad (below) |
 | TRUE VIDEO | CLR |
-| GRAPH   | CTRL |
+| GRAPH   | CTRL (held, like the CPC key) |
 | CAPS LOCK | CAPS LOCK |
 | EXTEND  | TAB |
 
-## NMI button: the CPC function keypad
+GRAPH is the only way to type CTRL+1, CTRL+5-8, CTRL+0 and CTRL+cursor (the
+editor's jump to line start/end), because those CS+SS combinations are used
+for COPY, the copy cursor and DEL.
 
-Hold the Next's **NMI** button (the same choice as the Sinclair QL core) to
-reach the CPC's numeric keypad:
+## INV VIDEO: the CPC function keypad
 
-| Next (NMI held)          | CPC |
+Hold **INV VIDEO** to reach the CPC's numeric keypad:
+
+| Next (INV VIDEO held)    | CPC |
 |--------------------------|-----|
 | 0 - 9                    | f0 - f9 |
 | M, SS+M or the extra `.` key | keypad `.` (f.) |
@@ -101,24 +104,39 @@ reach the CPC's numeric keypad:
 | CS + any of the above    | SHIFT + that key |
 | CS+SS + any of the above | CTRL + that key |
 
-Other keys do nothing while NMI is held. The f-keys send their CPC
-expansion tokens, so `KEY 0,"..."` to `KEY 9,"..."`, `KEY 10` (f.) and `KEY 11`
-(small ENTER) define them as on a CPC; by default they type the digit, `.`,
-and RETURN. The DRIVE button does the same as NMI.
+Other keys on the 8x5 matrix do nothing while INV VIDEO is held. The f-keys send
+their CPC expansion tokens, so `KEY 0,"..."` to `KEY 9,"..."`, `KEY 10` (f.)
+and `KEY 11` (small ENTER) define them as on a CPC; by default they type the
+digit, `.`, and RETURN. INV VIDEO is NEXTREG $B1 bit 4 (`drv_kmap_fn`,
+`drv_ext_map_fn`).
 
-How the button is read, from the Next core's register list,
+INV VIDEO is a key of its own on the Next keyboard (membrane column 6, row
+2, in the core's `membrane.vhd`), not wired through the 8x5 matrix. With
+NEXTREG $68 bit 4 set, as `drv_init` does, the core also stops entering it
+there as Caps Shift + 4, so INV VIDEO + 4 is not mistaken for Caps Shift + 4
+(TAB here). The core reserves no INV VIDEO combinations for itself. On a PS/2
+keyboard, INV VIDEO is whatever key the keymap gives it.
+
+### Why not the NMI button
+
+The Sinclair QL core uses NMI + digit for its function keys, but the Next
+core does not let a program see that. While the NMI (M1) button is held, the
+core's `emu_fnkeys.vhd` takes over the membrane: the program reads no keys at
+all, and NMI + 1..0 become the core's own F1..F10 (NMI + 1 resets the
+machine, NMI + 4 is a soft reset, NMI + 8 changes CPU speed, NMI + 9 / 0 are
+the Multiface / divMMC NMIs).
+
+### NMI and DRIVE buttons
+
+From the Next core's register list,
 [`cores/zxnext/nextreg.txt`](https://gitlab.com/SpectrumNext/ZX_Spectrum_Next_FPGA/-/raw/master/cores/zxnext/nextreg.txt):
-
-- **NEXTREG $10** (Core Boot), read: bit 1 = DRIVE (divMMC) button pressed,
-  bit 0 = M1 (Multiface, the NMI button) pressed. `DRV_KBD_SCAN` reads it
-  every scan; either bit selects the keypad layer (`drv_kmap_nmi`,
-  `drv_ext_map_nmi`).
-- **NEXTREG $06** (Peripheral 2): bit 4 = enable divMMC NMI by DRIVE button,
-  bit 3 = enable Multiface NMI by M1 button (both 0 after a hard reset).
-  `drv_init` clears both, so the buttons no longer page in NextZXOS's NMI
-  menu over the running firmware, and keeps the value it found in
-  `drv_nr06_save`. Nothing returns to NextZXOS today (the program leaves only
-  by a reset), so nothing restores it yet; an exit path should write it back.
+**NEXTREG $06** (Peripheral 2) bit 4 enables the divMMC NMI by the DRIVE
+button and bit 3 the Multiface NMI by the M1 (NMI) button (both 0 after a
+hard reset). `drv_init` clears both, so the buttons cannot page NextZXOS's
+NMI menu in over the running firmware, and keeps the value it found in
+`drv_nr06_save`. Nothing returns to NextZXOS today (the program leaves only by
+a reset), so nothing restores it yet; an exit path should write it back. The
+core's own NMI + digit hotkeys above still work.
 
 ## Joystick
 
@@ -130,5 +148,5 @@ interface answering (bits 7-6 not zero) it is ignored.
 
 - No CPC joystick 1.
 - No keyboard layouts other than the default.
-- The NMI button layer is tested only in `nexemu` (`make smoke`,
-  build/smoke-fkeys.png), not yet on a real Next.
+- The INV VIDEO keypad layer is tested only in `nexemu`
+  (`make smoke`, build/smoke-fkeys.png), not yet on a real Next.

@@ -84,14 +84,15 @@ The driver runs in slot 1 ($2000-$3FFF), in place of the upper half of the
 lower ROM. The firmware reaches it only through `nx_drv` (in the lower half,
 slot 0), which:
 
-1. saves the interrupt state and disables interrupts;
+1. saves the interrupt state and disables interrupts (before touching any of
+   its variables: the interrupt handler calls `nx_drv` too);
 2. maps page 52 into slot 1;
 3. turns Layer 2 write-paging off, so the driver can write its own variables;
 4. calls the jump-table entry ($2000-$201B, see `defs.asm`);
 5. puts everything back.
 
-On the way out, `nx_drv` checks whether the 300Hz line interrupt passed while
-interrupts were off. If it did, it delivers the interrupt with `RST $38`
+On the way out, `nx_drv` checks NEXTREG $C8 for a line interrupt that came
+while interrupts were off. If there was one, it delivers it with `RST $38`
 (see [interrupts](firmware-port.md#2b-interrupts)).
 
 While a driver routine runs it may borrow:

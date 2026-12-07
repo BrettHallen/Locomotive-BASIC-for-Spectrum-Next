@@ -54,8 +54,25 @@ smoke: all emu
 		-s 150:$(BUILD)/smoke-ready.ppm \
 		-t '160:10 PRINT "HELLO":GOTO 10\nRUN\n' -s 480:$(BUILD)/smoke-hello.ppm \
 		-t '520:\e\e\nLIST\n' -s 690:$(BUILD)/smoke-break.ppm
-	# NMI button held = CPC function keypad: f0, f9, f. and small ENTER
+	# INV VIDEO held = CPC function keypad: f0, f9, f. and small ENTER
 	$(BUILD)/nexemu $(BUILD)/locobasic.nex -f 900 \
-		-t '160:KEY 0,"PRINT 42"+CHR$$(13)\nKEY 9,"PRINT 9*9"+CHR$$(13)\nKEY 10,"PRINT 1.5"+CHR$$(13)\n\N0\N\N9\N\Nm\NPRINT 77\N\n\N' \
+		-t '160:KEY 0,"PRINT 42"+CHR$$(13)\nKEY 9,"PRINT 9*9"+CHR$$(13)\nKEY 10,"PRINT 1.5"+CHR$$(13)\n\I0\I\I9\I\Im\IPRINT 77\I\n\I' \
 		-s 890:$(BUILD)/smoke-fkeys.ppm
+	# Fast typing: keys held 2-4 frames, new key every 3-4 frames (overlapping)
+	for k in 2,4 4,3; do \
+		$(BUILD)/nexemu $(BUILD)/locobasic.nex -Z -f 800 -k $$k \
+			-t '160:10 rem the quick brown fox jumps over the lazy dog 0123456789\n' \
+			-s 790:$(BUILD)/smoke-typing.ram 2>/dev/null && \
+		python3 tools/nexemu/findtext.py $(BUILD)/smoke-typing.ram \
+			'rem the quick brown fox jumps over the lazy dog 0123456789' || exit 1; \
+	done
+	# HELLO loop scrolling for ~2 minutes in each mode: no crash, and Layer 2
+	# still shows exactly what is in CPC screen memory after BREAK
+	for md in 0 1 2; do \
+		$(BUILD)/nexemu $(BUILD)/locobasic.nex -Z -f 6200 \
+			-t "160:MODE $$md\n10 PRINT \"HELLO\":GOTO 10\nRUN\n" -t '6000:\e\e' \
+			-s 6190:$(BUILD)/smoke-mode$$md.ram -s 6190:$(BUILD)/smoke-mode$$md.ppm 2>/dev/null || \
+			{ echo "MODE $$md: crashed"; exit 1; }; \
+		python3 tools/nexemu/l2check.py $(BUILD)/smoke-mode$$md.ram $(BUILD)/locobasic.sym || exit 1; \
+	done
 	python3 tools/nexemu/ppm2png.py $(BUILD)/smoke-*.ppm

@@ -48,9 +48,15 @@ drv_zx:         defs 8            ; ZX keyboard rows, 1 = pressed
 drv_kflags:     defb 0
 drv_kcount:     defb 0
 drv_klayer:     defb 0
-drv_knmi:       defb 0            ; NMI/DRIVE button held: function keypad layer
+drv_kfn:        defb 0            ; INV VIDEO held: function keypad layer
+drv_ext:        defw 0            ; NR $B1 (low), NR $B0 (high): extended keys, 1 = pressed
 drv_nr06_save:  defb 0            ; NR $06 as found at start-up
 drv_ay_shadow:  defs 16
+drv_sync_pos:   defw 0            ; resync: next offset in the screen's 16K (0-&3FFF)
+drv_sync_hot:   defb 0            ; resync: ticks left at the fast rate
+drv_sync_hi:    defb 0            ;   CPC address high bits of the chunk being checked
+drv_sync_shpg:  defb 0            ;   its shadow page
+drv_sync_ndiff: defb 0            ;   differences found in this chunk
 
 ;;=============================================================================
 ;; Initialise Layer 2, palette control, keyboard and AY
@@ -77,11 +83,11 @@ drv_init:
         and     %01111111                 ; ULA on: its border shows outside the Layer 2 clip
         or      %00010000                 ; extended keys not in 8x5 matrix
         out     (c),a
-        ;; The NMI button is the CPC function keypad modifier, so it (and
-        ;; DRIVE) must not fire a Multiface/divMMC NMI: clear NR $06 bits 4-3.
-        ;; The buttons stay readable in NR $10. The original value is kept in
-        ;; drv_nr06_save; nothing exits back to NextZXOS today (only a reset,
-        ;; and a hard reset clears these bits anyway).
+        ;; The NMI and DRIVE buttons must not fire a Multiface/divMMC NMI: that
+        ;; pages NextZXOS's NMI code in over the running firmware. Clear NR $06
+        ;; bits 4-3. The original value is kept in drv_nr06_save; nothing exits
+        ;; back to NextZXOS today (only a reset, and a hard reset clears these
+        ;; bits anyway).
         dec     b
         ld      a,NR_PERIPH2
         out     (c),a
@@ -104,6 +110,7 @@ drv_init:
         ld      (drv_base),a
         ld      a,1
         call    drv_set_tables
+        call    drv_shadow_clear
         jp      drv_l2_clear
 
 ;; A = mode: select conversion tables
@@ -118,8 +125,11 @@ drv_set_tables:
 
 ;; Clear all of Layer 2 to pen 0 (8K at a time through slot 7)
 drv_l2_clear:
-        ld      (drv_sp_save),sp
         ld      a,NX_PG_L2
+        ld      c,NX_PG_L2+10
+;; Clear pages A to C-1 (through slot 7)
+drv_pages_clear:
+        ld      (drv_sp_save),sp
 _drv_l2_clear_1:
         nextreg $57,a
         ld      sp,0
@@ -131,10 +141,16 @@ _drv_l2_clear_2:
         EDUP
         djnz    _drv_l2_clear_2
         inc     a
-        cp      NX_PG_L2+10
+        cp      c
         jr      nz,_drv_l2_clear_1
         ld      sp,(drv_sp_save)
         jp      nx_ga_apply_hi
+
+;; The screen was cleared to 0 (Layer 2 and CPC memory): so is the shadow
+drv_shadow_clear:
+        ld      a,NX_PG_SHADOW
+        ld      c,NX_PG_SHADOW+2
+        jr      drv_pages_clear
 
 ;;=============================================================================
 ;; Screen address -> Layer 2
@@ -276,6 +292,53 @@ _drv_mirror_one_1:
         pop     af
         ret
 
+;;-----------------------------------------------------------------------------
+;; Shadow: pages NX_PG_SHADOW, +1 hold, for every byte of the displayed 16K,
+;; the value Layer 2 was last drawn from. drv_sync compares it with CPC screen
+;; memory a little at a time and redraws what differs, which catches writes
+;; that do not go through the firmware (POKE, machine code).
+
+;; HL = CPC screen address (displayed block), A = value: store it in the
+;; shadow. Borrows slot 7. Changes H.
+drv_shadow_put:
+        push    af
+        ld      a,h
+        rlca
+        rlca
+        rlca
+        and     1
+        add     a,NX_PG_SHADOW
+        nextreg $57,a
+        ld      a,h
+        or      HIGH L2_WIN       ; &E000 + (address & &1FFF)
+        ld      h,a
+        pop     af
+        ld      (hl),a
+        ret
+
+;; HL = CPC screen address, B = bytes (1-80, not crossing 2K): copy them from
+;; the source page in slot 6 to the shadow (slot 7). Uses AF, BC, DE, HL.
+drv_shadow_copy:
+        ld      a,h
+        rlca
+        rlca
+        rlca
+        and     1
+        add     a,NX_PG_SHADOW
+        nextreg $57,a
+        ld      a,h
+        or      HIGH L2_WIN
+        ld      d,a
+        ld      e,l
+        ld      a,h
+        and     $1f
+        or      HIGH SRC_WIN
+        ld      h,a
+        ld      c,b
+        ld      b,0
+        ldir
+        ret
+
 ;;=============================================================================
 ;; DRV MIRROR BYTE: HL = screen address just written, A = value. Keeps all.
 drv_mirror_byte:
@@ -291,6 +354,9 @@ drv_mirror_byte:
         cp      b
         jr      nz,_drv_mirror_byte_1
         ld      a,c
+        push    hl
+        call    drv_shadow_put
+        pop     hl
         call    drv_mirror_one
         call    nx_ga_apply_hi
 _drv_mirror_byte_1:
@@ -398,6 +464,10 @@ _drv_mirror_run_4:
 _drv_mirror_run_5:
         djnz    _drv_mirror_run_4
         pop     bc                ; B = segment length
+        push    bc
+        ld      hl,(drv_run_src)
+        call    drv_shadow_copy
+        pop     bc
         ld      a,b
         jr      _drv_mirror_run_next
 _drv_mirror_run_hidden:
@@ -576,6 +646,7 @@ drv_mode_clear:
         ld      a,(nx_ga_state)
         call    drv_set_tables
         call    drv_l2_clear
+        call    drv_shadow_clear
         pop     hl
         pop     de
         pop     bc
@@ -599,9 +670,15 @@ _drv_mode_check_1:
         pop     af
         ret
 
-;; DRV FRAME: once per frame, from the interrupt. Keeps all.
+;; DRV FRAME: every 300Hz tick, from the interrupt; A = 0 on the frame
+;; (VSYNC) tick. Keeps all.
 drv_frame:
         push    af
+        push    bc
+        push    de
+        push    hl
+        or      a
+        jr      nz,_drv_frame_1
         ld      a,(drv_pending)
         or      a
         jr      z,_drv_frame_1
@@ -609,7 +686,132 @@ drv_frame:
         ld      (drv_pending),a
         call    drv_render_all
 _drv_frame_1:
+        call    drv_sync
+        pop     hl
+        pop     de
+        pop     bc
         pop     af
+        ret
+
+;;-----------------------------------------------------------------------------
+;; Screen resync: compare the next chunk of CPC screen memory with the shadow
+;; and redraw the bytes that differ. A chunk is SYNC_SLOW bytes per tick
+;; (the whole 16K in about 0.4s, ~4% of the CPU) or SYNC_FAST for a while
+;; after a difference was found (about 0.1s, ~17%). At most SYNC_MAXDIFF
+;; redraws per tick. Uses AF, BC, DE, HL.
+SYNC_SLOW       EQU 128
+SYNC_FAST       EQU 512
+SYNC_HOT        EQU 150           ; ticks at the fast rate after a difference
+SYNC_MAXDIFF    EQU 24
+drv_sync:
+        ld      b,SYNC_SLOW/8
+        ld      a,(drv_sync_hot)
+        or      a
+        jr      z,_drv_sync_1
+        dec     a
+        ld      (drv_sync_hot),a
+        ld      b,SYNC_FAST/8
+_drv_sync_1:
+        xor     a
+        ld      (drv_sync_ndiff),a
+        ld      hl,(drv_sync_pos)
+        ld      a,h
+        and     $20               ; which 8K half
+        ld      c,a
+        ld      a,(drv_base)
+        or      c
+        ld      (drv_sync_hi),a
+        ld      a,c
+        rlca
+        rlca
+        rlca
+        and     1
+        ld      c,a
+        add     a,NX_PG_SHADOW
+        ld      (drv_sync_shpg),a
+        nextreg $57,a
+        ld      a,(drv_base)      ; the CRTC shows bank 1 or 3 whatever the
+        rlca                      ; RAM configuration
+        rlca
+        and     3
+        add     a,a
+        add     a,c
+        add     a,NX_PG_RAM
+        nextreg $56,a
+        ld      a,h
+        and     $1f
+        or      HIGH SRC_WIN
+        ld      h,a               ; HL = CPC byte (slot 6)
+        or      HIGH L2_WIN
+        ld      d,a
+        ld      e,l               ; DE = shadow byte (slot 7)
+_drv_sync_2:
+        DUP 7
+        ld      a,(de)
+        cp      (hl)
+        call    nz,drv_sync_diff
+        inc     l
+        inc     e
+        EDUP
+        ld      a,(de)
+        cp      (hl)
+        call    nz,drv_sync_diff
+        inc     hl
+        inc     de
+        ld      a,l
+        or      a
+        jr      nz,_drv_sync_3
+        ld      a,h
+        cp      HIGH L2_WIN       ; end of the 8K half: stop there
+        jr      z,_drv_sync_4
+_drv_sync_3:
+        djnz    _drv_sync_2
+_drv_sync_4:
+        ;; next position: this 8K half + bytes done, wrapping at 16K
+        ld      a,(drv_sync_hi)
+        and     $20
+        ld      c,a
+        ld      a,h
+        sub     HIGH SRC_WIN
+        add     a,c
+        and     $3f
+        ld      h,a
+        ld      (drv_sync_pos),hl
+        ld      a,(drv_sync_ndiff)
+        or      a
+        jp      z,nx_ga_apply_hi
+        ld      a,SYNC_HOT
+        ld      (drv_sync_hot),a
+        jp      nx_ga_apply_hi
+
+;; A byte differs: HL = CPC byte in slot 6, DE = its shadow in slot 7.
+;; Keeps BC, DE, HL (B = 1 when the per-tick limit is reached).
+drv_sync_diff:
+        push    bc
+        push    de
+        push    hl
+        ld      a,(hl)
+        ld      (de),a
+        ld      c,a
+        ld      a,h
+        and     $1f
+        ld      h,a
+        ld      a,(drv_sync_hi)
+        or      h
+        ld      h,a               ; HL = CPC address
+        ld      a,c
+        call    drv_mirror_one
+        ld      a,(drv_sync_shpg)
+        nextreg $57,a
+        pop     hl
+        pop     de
+        pop     bc
+        ld      a,(drv_sync_ndiff)
+        inc     a
+        ld      (drv_sync_ndiff),a
+        cp      SYNC_MAXDIFF
+        ret     c
+        ld      b,1               ; stop after this group of 8
         ret
 
 ;;=============================================================================
@@ -731,20 +933,34 @@ _drv_kbd_2:
         and     2                 ; symbol shift
         or      e
         ld      (drv_klayer),a
-        ld      e,a
-        ;; NMI (M1) or DRIVE button held? (NR $10 bits 1-0)
+        ;; Next extended keys (cursor keys, DELETE, EDIT, BREAK, GRAPH ...)
         ld      bc,PORT_NR_SEL
-        ld      a,NR_CORE_BOOT
+        ld      a,NR_EXTKEYS0
         out     (c),a
         inc     b
-        in      a,(c)
-        and     3
-        ld      (drv_knmi),a
+        in      d,(c)
+        dec     b
+        ld      a,NR_EXTKEYS1
+        out     (c),a
+        inc     b
+        in      e,(c)
+        ld      a,d
+        and     e
+        inc     a
+        jr      nz,_drv_kbd_2b
+        ld      d,a               ; both &FF: not supported, none pressed
+        ld      e,a
+_drv_kbd_2b:
+        ld      (drv_ext),de
         ld      a,e
+        and     16                ; INV VIDEO held: function keypad layer
+        ld      (drv_kfn),a
+        ld      a,(drv_klayer)
+        ld      e,a
         jr      z,_drv_kbd_2a
         ;; function keypad layer: Caps Shift = CPC SHIFT, Caps+Symbol = CTRL
         ld      d,0
-        ld      hl,drv_nmi_flags
+        ld      hl,drv_fn_flags
         add     hl,de
         ld      a,(hl)
         ld      (drv_kflags),a
@@ -792,26 +1008,13 @@ _drv_kbd_5:
         inc     hl
         dec     c
         jr      nz,_drv_kbd_3
-        ;; Next extended keys (cursor keys, DELETE, EDIT, BREAK ...)
-        ld      bc,PORT_NR_SEL
-        ld      a,NR_EXTKEYS0
-        out     (c),a
-        inc     b
-        in      d,(c)
-        dec     b
-        ld      a,NR_EXTKEYS1
-        out     (c),a
-        inc     b
-        in      e,(c)
-        ld      a,d
-        and     e
-        inc     a
-        jr      z,_drv_kbd_9      ; both &FF: not supported, ignore
+        ;; Next extended keys, as read above
+        ld      de,(drv_ext)
         ld      hl,drv_ext_map
-        ld      a,(drv_knmi)
+        ld      a,(drv_kfn)
         or      a
         jr      z,_drv_kbd_6a
-        ld      hl,drv_ext_map_nmi
+        ld      hl,drv_ext_map_fn
 _drv_kbd_6a:
         ld      b,16
 _drv_kbd_7:
@@ -819,6 +1022,8 @@ _drv_kbd_7:
         rl      d
         jr      nc,_drv_kbd_8
         ld      a,(hl)
+        cp      NOKEY
+        jr      z,_drv_kbd_8      ; INV VIDEO: a modifier only
         call    drv_press
         inc     hl
         ld      a,(drv_kflags)
@@ -829,7 +1034,6 @@ _drv_kbd_8:
         inc     hl
         inc     hl
         djnz    _drv_kbd_7
-_drv_kbd_9:
         ;; Kempston joystick -> CPC joystick 0
         in      a,($1f)
         ld      e,a
@@ -1001,9 +1205,9 @@ CT      EQU 2                     ; flag: CPC CTRL
 
 drv_kmap_ptrs:
         defw drv_kmap_plain, drv_kmap_cs, drv_kmap_ss, drv_kmap_csss
-        defw drv_kmap_nmi
+        defw drv_kmap_fn
 ;; CPC SHIFT/CTRL for the function keypad layer, by Caps/Symbol Shift state
-drv_nmi_flags:
+drv_fn_flags:
         defb 0, SH, 0, CT
 
 ;; Entries in ZX order: rows FE,FD,FB,F7,EF,DF,BF,7F; bits 0-4. (key, flags)
@@ -1047,9 +1251,9 @@ drv_kmap_csss:
         defb K_P,CT, K_O,CT, K_I,CT, K_U,CT, K_Y,CT
         defb K_ENTER,0, K_L,CT, K_K,CT, K_J,CT, K_H,CT
         defb K_ESC,0, NOKEY,0, K_M,CT, K_N,CT, K_B,CT
-;; NMI button held: CPC function keypad. 0-9 = f0-f9, M (the key with '.')
+;; INV VIDEO held: CPC function keypad. 0-9 = f0-f9, M (the key with '.')
 ;; = keypad '.', ENTER = small ENTER. Other keys do nothing.
-drv_kmap_nmi:
+drv_kmap_fn:
         defb NOKEY,0, NOKEY,0, NOKEY,0, NOKEY,0, NOKEY,0
         defb NOKEY,0, NOKEY,0, NOKEY,0, NOKEY,0, NOKEY,0
         defb NOKEY,0, NOKEY,0, NOKEY,0, NOKEY,0, NOKEY,0
@@ -1062,13 +1266,13 @@ drv_kmap_nmi:
 drv_ext_map:
         defb K_SEMI,0, K_2,SH, K_COMMA,0, K_DOT,0
         defb K_UP,0, K_DOWN,0, K_LEFT,0, K_RIGHT,0
-        defb K_DEL,0, K_COPY,0, K_ESC,0, K_TAB,0
-        defb K_CLR,0, K_CTRL,0, K_CAPS,0, K_TAB,0
-;; the same with the NMI button held: the '.' key is keypad '.'
-drv_ext_map_nmi:
+        defb K_DEL,0, K_COPY,0, K_ESC,0, NOKEY,0          ; DELETE EDIT BREAK INV VIDEO
+        defb K_CLR,0, K_CTRL,0, K_CAPS,0, K_TAB,0         ; TRUE VIDEO GRAPH CAPS LOCK EXTEND
+;; the same with INV VIDEO held: the '.' key is keypad '.'
+drv_ext_map_fn:
         defb K_SEMI,0, K_2,SH, K_COMMA,0, K_FDOT,0
         defb K_UP,0, K_DOWN,0, K_LEFT,0, K_RIGHT,0
-        defb K_DEL,0, K_COPY,0, K_ESC,0, K_TAB,0
+        defb K_DEL,0, K_COPY,0, K_ESC,0, NOKEY,0
         defb K_CLR,0, K_CTRL,0, K_CAPS,0, K_TAB,0
 ;; Kempston bits 0-5: right, left, down, up, fire 1, fire 2
 drv_joy_map:

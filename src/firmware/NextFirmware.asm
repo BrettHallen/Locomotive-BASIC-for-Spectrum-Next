@@ -26,27 +26,25 @@
 nx_drv:
         ex      (sp),hl           ; HL -> inline address, (SP) = caller's HL
         push    af
+        ;; Interrupts off before nx_tgt is written: the interrupt handler calls
+        ;; nx_drv too (keyboard scan, sound), and one arriving between storing
+        ;; nx_tgt and the DI would replace the target, so this call would run
+        ;; the keyboard scan with the caller's registers as its buffer pointers
+        ;; and write over the firmware (the MODE 0 crash).
+        ld      a,i               ; P/V = IFF2
+        di
+        push    af
         ld      a,(hl)
         inc     hl
         ld      h,(hl)
         ld      l,a
         ld      (nx_tgt),hl
-        ld      a,i               ; P/V = IFF2
-        di
+        pop     af                ; P/V = IFF2 again
         ld      a,0
         jp      po,_nx_drv_1
         inc     a
 _nx_drv_1:
         ld      (nx_iff),a
-        or      a
-        jr      z,_nx_drv_3
-        push    bc                ; note the raster line: see nx_late_check
-        push    hl
-        call    nx_raster
-        ld      (nx_drv_l0),hl
-        pop     hl
-        pop     bc
-_nx_drv_3:
         nextreg $51,NX_PG_DRV
         push    bc                ; write-paging off: driver writes reach its page
         ld      bc,PORT_L2
@@ -102,54 +100,23 @@ nx_raster:
         in      l,(c)
         ret
 
-;; A Next line interrupt is a short pulse, so one that arrives while a driver
-;; call holds interrupts off is lost, and with it the rest of the 300Hz chain
-;; for that frame (the next line is programmed by the handler). On the way out
-;; of nx_drv: NZ if the programmed line was passed since nx_drv_l0.
-;; Keeps BC, DE, HL.
+;; A Next line interrupt is a pulse of only 32-36 CPU cycles that the
+;; acknowledge does not hold (zxnext.vhd), so one that arrives while a driver
+;; call holds interrupts off is lost. NEXTREG $C8 bit 1 records that a line
+;; interrupt was generated (core 3.01.09 on); nx_int_tick clears it, so if it
+;; is set here an interrupt came and was not serviced. On the way out of
+;; nx_drv: NZ if so. Keeps BC, DE, HL.
 nx_late_check:
         push    bc
-        push    de
-        push    hl
-        call    nx_raster
-        ld      de,(nx_drv_l0)
-        or      a
-        sbc     hl,de
-        call    nx_mod_frame
-        push    hl                ; lines elapsed during the call
-        ld      a,(nx_int_next)
-        add     a,a
-        ld      c,a
-        ld      b,0
-        ld      hl,(nx_line_tab)
-        add     hl,bc
-        ld      c,(hl)
-        inc     hl
-        ld      a,(hl)
-        and     1
-        ld      h,a
-        ld      l,c               ; HL = programmed interrupt line
-        or      a
-        sbc     hl,de
-        call    nx_mod_frame      ; lines from call start to interrupt line
-        pop     de
-        ld      a,h
-        or      l
-        jr      z,_nx_late_no     ; on the entry line: it may have been taken
-        ex      de,hl
-        or      a
-        sbc     hl,de
-        jr      c,_nx_late_no
-        ld      a,1
-        or      a
-        jr      _nx_late_out
-_nx_late_no:
-        xor     a
-_nx_late_out:
-        pop     hl
-        pop     de
+        ld      bc,PORT_NR_SEL
+        ld      a,NR_INT_STATUS0
+        out     (c),a
+        inc     b
+        in      a,(c)
         pop     bc
+        and     2
         ret
+
 ;; after SBC: if it borrowed, add the lines per frame
 nx_mod_frame:
         ret     nc
@@ -318,6 +285,24 @@ _nx_hw_init_1:
         ld      e,(hl)
         inc     hl
         ld      d,(hl)
+        ;; at 50Hz the frame is 312 lines with 48K display timing, 311 with
+        ;; 128K/+3 and 320 with Pentagon (NR $03 bits 6-4, zxula_timing.vhd)
+        ld      a,e
+        cp      264 and $ff
+        jr      z,_nx_hw_init_2   ; 60Hz: 264 lines in every timing
+        ld      a,NR_MACHINE
+        dec     b
+        out     (c),a
+        inc     b
+        in      a,(c)
+        and     $70
+        cp      $10
+        jr      z,_nx_hw_init_2   ; 48K: 312
+        dec     de                ; 128K, +3: 311
+        cp      $40
+        jr      nz,_nx_hw_init_2
+        ld      de,320            ; Pentagon
+_nx_hw_init_2:
         ld      (nx_frame_lines),de
         ld      hl,(nx_line_tab)
         xor     a
@@ -345,26 +330,46 @@ nx_lines_50:
 nx_lines_60:
         defb 200 and $ff, %110 | (200 >> 8)
         defb 244 and $ff, %110 | (244 >> 8)
-        defb 26, %110
-        defb 70, %110
-        defb 113, %110
-        defb 157, %110
-        defw 262
+        defb 24, %110
+        defb 68, %110
+        defb 112, %110
+        defb 156, %110
+        defw 264
 
 NX_VSYNC_LINE   EQU 200
 
 ;;-----------------------------------------------------------------------------
 ;; Called from the interrupt handler instead of reading PPI port B.
-;; Programs the next line interrupt. Exit: carry = this was the VSYNC interrupt.
+;; Programs the next line interrupt. Exit: nx_ticks = 300Hz ticks that have
+;; passed since the last call (1-6), carry = the VSYNC tick is one of them.
 nx_int_tick:
         ;; Self-synchronising: rather than step a phase counter, find the
-        ;; first table line still ahead of the raster and program that. A lost
-        ;; interrupt then costs one tick instead of breaking the chain.
+        ;; first table line still ahead of the raster and program that.
+        ;; A line interrupt that comes while interrupts are off is lost (it is
+        ;; a 36-cycle pulse), and the chain then waits for the same line in the
+        ;; next frame. The firmware turns interrupts off for a moment on every
+        ;; jumpblock call, so in a busy BASIC loop that happens to most ticks.
+        ;; So the ticks are counted from the table position instead: the
+        ;; interrupt handler runs its per-tick work nx_ticks times.
         push    bc
         push    de
         push    hl
+        nextreg NR_INT_STATUS0,2  ; serviced: see nx_late_check
+        ld      a,(nx_int_next)
+        ld      (nx_int_prev),a   ; the entry that was due
+        ;; A line interrupt fires at the end of the line before its line
+        ;; (zxula_timing.vhd), so the raster usually still reads one less than
+        ;; the line just taken. Count from the next line, or that same line is
+        ;; programmed again and the chain drops to one interrupt per frame.
         call    nx_raster
-        ex      de,hl             ; DE = raster line now
+        inc     hl
+        ld      de,(nx_frame_lines)
+        or      a
+        sbc     hl,de
+        jr      nc,_nx_int_tick_0
+        add     hl,de
+_nx_int_tick_0:
+        ex      de,hl             ; DE = raster line now + 1
         ld      hl,$ffff
         ld      (nx_best_d),hl
         ld      hl,(nx_line_tab)
@@ -416,52 +421,71 @@ _nx_int_tick_2:
         inc     hl
         ld      a,(hl)
         nextreg NR_INT_CTRL,a
-        ld      a,(nx_int_next)   ; the interrupt just taken was the one before
-        cp      1
-        jr      nz,_nx_int_tick_3
-        call    nx_d_frame        ; once per frame: deferred screen work
-        scf
-        jr      _nx_int_tick_4
-_nx_int_tick_3:
-        or      a
-_nx_int_tick_4:
+        ;; ticks = entries from the one that was due up to the one before
+        ;; the next: (next - due) mod 6, where 0 means a whole frame (6)
+        ld      a,(nx_int_prev)
+        ld      c,a
+        ld      a,(nx_int_next)
+        sub     c
+        jr      nc,_nx_int_tick_6
+        add     a,6
+_nx_int_tick_6:
+        jr      nz,_nx_int_tick_7
+        ld      a,6
+_nx_int_tick_7:
+        ld      (nx_ticks),a
+        ld      b,a
+        ld      a,6               ; entry 0 (VSYNC) is (6 - due) mod 6 after due
+        sub     c
+        cp      6
+        jr      c,_nx_int_tick_8
+        xor     a
+_nx_int_tick_8:
+        cp      b                 ; carry: entry 0 is among the ticks
+        sbc     a,a
+        inc     a                 ; A = 0: a frame (VSYNC) tick
+        call    nx_d_frame        ; every tick: screen resync; per frame: redraws
+        cp      1                 ; carry = VSYNC
+        jr      nc,_nx_int_tick_5
+        ld      hl,nx_frame_count
+        inc     (hl)              ; keeps carry
+_nx_int_tick_5:
         pop     hl
         pop     de
         pop     bc
         ret
 
-;; Carry set while the raster is in our 8-line 'VSYNC' window.
-nx_vsync_test:
-        push    bc
-        push    de
-        ld      a,i               ; P/V = IFF2; IN r,(C) changes P/V, so keep it
-        push    af
-        di
+;; MC WAIT FLYBACK: return once per frame, in the 'VSYNC' window: from the
+;; frame tick at line 200 up to line 223. The window is wider than the CPC's
+;; 8-line VSYNC because the frame tick's own interrupt work can take most of
+;; 8 lines. And only once per frame: a CPC needs well over the 0.5ms of its
+;; VSYNC to get round a BASIC FRAME loop, but at 28MHz the same loop came back
+;; three or four times inside the window, so FRAME no longer paced at 50Hz.
+;; Interrupts stay on throughout: polling with them off lost most of the
+;; 300Hz ticks that came while a program waited here (TIME ran slow). Instead,
+;; the raster is read again if a tick (which also selects NEXTREGs) came
+;; between selecting the register and reading it. Uses A, BC (saved by caller).
+nx_wait_flyback:
+        push    hl
+_nx_wait_flyback_1:
+        ld      a,(TIME_)
+        ld      h,a
         ld      bc,PORT_NR_SEL
-        ld      a,NR_RASTER_MSB
-        out     (c),a
+        ld      a,NR_RASTER_LSB   ; lines are < 320, so 200-223 are the only
+        out     (c),a             ; ones whose low byte is 200-223
         inc     b
-        in      d,(c)
-        dec     b
-        ld      a,NR_RASTER_LSB
-        out     (c),a
-        inc     b
-        in      e,(c)
-        pop     af
-        jp      po,_nx_vsync_test_1
-        ei
-_nx_vsync_test_1:
-        ld      a,d
-        and     1
-        jr      nz,_nx_vsync_test_no
-        ld      a,e
+        in      l,(c)
+        ld      a,(TIME_)
+        cp      h
+        jr      nz,_nx_wait_flyback_1
+        ld      a,l
         sub     NX_VSYNC_LINE
-        cp      8                 ; carry if 0..7
-        pop     de
-        pop     bc
-        ret
-_nx_vsync_test_no:
-        or      a
-        pop     de
-        pop     bc
+        cp      24
+        jr      nc,_nx_wait_flyback_1
+        ld      a,(nx_frame_count)
+        ld      hl,nx_flyback_frame
+        cp      (hl)
+        jr      z,_nx_wait_flyback_1  ; this frame's flyback has been seen
+        ld      (hl),a
+        pop     hl
         ret

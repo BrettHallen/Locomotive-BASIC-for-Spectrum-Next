@@ -88,7 +88,12 @@ in turn (NEXTREG $22/$23, ULA interrupt off):
 | Video | Lines |
 |-------|-------|
 | 50Hz  | 200, 252, 304, 44, 96, 148 |
-| 60Hz  | 200, 244, 26, 70, 113, 157 |
+| 60Hz  | 200, 244, 24, 68, 112, 156 |
+
+A frame is 312 lines at 50Hz with 48K display timing, 311 with 128K/+3
+timing and 320 with Pentagon timing; at 60Hz it is 264 lines. `nx_hw_init`
+reads the timing from NEXTREG $03 bits 6-4 (from the core's
+`zxula_timing.vhd`).
 
 Line 200 is right after the last displayed CPC line, so the "VSYNC" interrupt
 falls just after the picture, as on a CPC.
@@ -99,26 +104,48 @@ falls just after the picture, as on a CPC.
 - `MC WAIT FLYBACK` polls the raster line (NEXTREG $1E/$1F) for lines
   200-207.
 
-A Next line interrupt is a short pulse. A CPC interrupt stays pending until it
-is taken. So an interrupt that arrives while interrupts are disabled is lost
-on the Next. Driver calls disable interrupts, and so do parts of the firmware.
-Two things keep the 300Hz chain intact:
+Two facts about Next line interrupts, from the core source
+(`zxnext.vhd`, `zxula_timing.vhd`), shape all of this:
 
-1. `nx_int_tick` does not step a phase counter. It reads the raster line and
-   programs the next table line still ahead of it. A lost interrupt costs one
-   tick, not the rest of the frame.
-2. `nx_drv` notes the raster line on entry. On exit, if the programmed line
-   went by while interrupts were off, it delivers the interrupt with `RST $38`.
+- **The interrupt is a pulse of only 32-36 CPU cycles**, and the acknowledge
+  does not hold it. At 28MHz that is about 1/50 of a line. A CPC interrupt
+  stays pending until it is taken; a Next one that arrives while interrupts
+  are disabled is simply lost. Driver calls disable interrupts, and so do
+  parts of the firmware.
+- **It fires at the end of the line before the programmed line** ("before the
+  line is drawn"), so a handler reading the raster usually still sees the
+  previous line.
 
-In the test harness with a `10 PRINT "HELLO":GOTO 10` loop, all six lines are
-taken about once per frame. A few ticks are still lost during heavy
-scrolling, because a one-row scroll takes slightly longer than one 300Hz
+What keeps the 300Hz chain intact:
+
+1. `nx_int_tick` does not step a phase counter. It reads the raster line,
+   adds one (for the point above) and programs the next table line still
+   ahead of it. A lost interrupt costs one tick, not the rest of the frame.
+   Without the "add one" it reprogrammed the line it had just taken, and the
+   chain ran at 50Hz instead of 300Hz: the keyboard was scanned about 8 times
+   a second, so short key presses were missed.
+2. NEXTREG $C8 bit 1 records that a line interrupt was generated, whether or
+   not it was taken (core 3.01.09 and later). `nx_int_tick` clears it. On the
+   way out of every driver call, `nx_drv` reads it: if it is set, an
+   interrupt came and went while interrupts were off, and `nx_drv` delivers it
+   with `RST $38`.
+3. `nx_drv` disables interrupts **before** it stores its call target. The
+   interrupt handler calls `nx_drv` too (keyboard scan, sound, the frame
+   hook), so an interrupt in between used to replace the target: a screen
+   write could then run the keyboard scan with the caller's registers as its
+   buffer pointers, writing over the firmware. That was the MODE 0 hang
+   (blank screen, no recovery).
+
+In the test harness, idle, all six lines are taken every frame and the
+keyboard is scanned 50 times a second. While `10 PRINT "HELLO":GOTO 10`
+scrolls, about 75-90% of keyboard scans still happen; the rest are lost
+because a one-row scroll holds interrupts off for longer than one 300Hz
 interval. `TIME` can therefore fall a little behind while the screen scrolls
 fast.
 
-The Next's own interrupt controller (NEXTREG $C0-$CE, hardware IM 2) can hold
-interrupts pending. That would remove the loss altogether, but I want to try
-it on real hardware or a trusted emulator before relying on it.
+The Next's hardware IM 2 mode (NEXTREG $C0) holds interrupts pending until
+serviced, which would remove the loss altogether, but the CPC firmware runs
+in IM 1 and ends its handler with `EI; RET`, not `RETI`.
 
 ## 2c. Hardware access, replaced or stubbed
 
@@ -148,9 +175,17 @@ port uses:
 - the Z80 and the Z80N `NEXTREG` instructions;
 - MMU slots, Layer 2 write-paging, Layer 2 640x256x4 with palette, clip and
   Y scroll, and the ULA border;
-- line interrupts, as a 256 T-state pulse;
-- the 8x5 keyboard, driven by a typing script;
+- line interrupts as on the Next: fired at pixel clock 255 of the line
+  before, as a 36 T-state pulse that the acknowledge does not clear, with the
+  NEXTREG $C8 status bit; 128K display timing (311 lines of 1824 T-states),
+  or 48K timing with `-48`;
+- the 8x5 keyboard, driven by a typing script, the GRAPH and INV VIDEO
+  extended keys and the NMI button;
 - raster line reads.
+
+Before December 2026 it modelled the interrupt as a 256 T-state pulse cleared
+by the acknowledge and fired at the start of the line. That hid both the
+missed-keys bug and the 50Hz chain (see [interrupts](#2b-interrupts)).
 
 ```
 cc -O2 -Wall -o build/nexemu tools/nexemu/nexemu.c tools/nexemu/z80.c
@@ -163,8 +198,16 @@ Options:
 | Option | Does |
 |--------|------|
 | `-f N` | run N frames |
-| `-t F:text` | type text from frame F (`\n` ENTER, `\e` BREAK, `\N` press or release the NMI button) |
+| `-t F:text` | type text from frame F (`\n` ENTER, `\e` BREAK, `\I` press or release INV VIDEO, `\G` GRAPH, `\N` the NMI button) |
+| `-k D,G` | for the following `-t`: hold each key D frames, press the next G frames later (default 3,6; D > G overlaps keys) |
 | `-s F:file.ppm` | screenshot at frame F |
+| `-s F:file.ram` | memory dump at frame F (all pages, then the NEXTREGs) |
+| `-Z` | stop, exit status 2, if the program crashes (code running in plain RAM, PC=0, a stray MMU page) |
+| `-L T` / `-p T` / `-48` | T-states per line / interrupt pulse length / 48K display timing |
+| `-X addr` | watch writes to a physical RAM address (page*8192+offset) |
+| `-B addr` | print registers whenever PC reaches addr (from the `-E` frame) |
+| `-E F` | from frame F, log interrupts taken and EI |
+| `-T` / `-N n` | print the last n PCs at exit (default 64) |
 | `-I N` / `-S F` | trace N instructions from frame F |
 | `-P` | PC profile |
 | `-D` | report long DI stretches |
@@ -172,7 +215,11 @@ Options:
 | `-C addr` | count PC hits |
 
 `tools/nexemu/symtrace.py` annotates traces with labels from
-`build/locobasic.sym`.
+`build/locobasic.sym`. `tools/nexemu/l2check.py dump.ram build/locobasic.sym`
+checks that Layer 2 shows exactly what CPC screen memory holds (take the dump
+when nothing is printing: mid-print dumps show the row being drawn).
+`tools/nexemu/findtext.py dump.ram TEXT` checks that typed text reached CPC
+RAM.
 
 What it showed working:
 

@@ -108,6 +108,6 @@ clears the exposed row. On the Next:
 Mirroring runs with interrupts disabled (inside `nx_drv`). Most calls are
 short: a character is 8 runs of 1-2 bytes. The longest common one is the
 hardware scroll, about 134,000 T-states at 28MHz. That is slightly more than
-the 300Hz interval, so one tick in about every scroll can be late. See
+the 300Hz interval, so a tick in about every scroll can be lost. See
 [interrupts](firmware-port.md#2b-interrupts) for how the 300Hz chain is kept
 intact anyway.
