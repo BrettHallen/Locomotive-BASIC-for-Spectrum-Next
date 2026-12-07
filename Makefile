@@ -17,6 +17,23 @@ clean:
 	rm -rf $(BUILD)
 
 # ---------------------------------------------------------------------------
+# make sd: build/sd/LOCOBASIC, the folder to copy to the root of the Next's
+# SD card. Text files get CR LF line ends (the examples are ASCII BASIC, as
+# SAVE "x",A writes it).
+SD       := $(BUILD)/sd/LOCOBASIC
+EXAMPLES := $(wildcard examples/*.BAS)
+CRLF     := perl -pe 's/\r?\n/\r\n/'
+.PHONY: sd
+
+sd: all
+	rm -rf build/sd/LOCOBASIC
+	mkdir -p $(SD)/EXAMPLES
+	cp $(BUILD)/locobasic.nex $(SD)/LOCOBASIC.NEX
+	$(CRLF) package/README.TXT > $(SD)/README.TXT
+	for f in $(EXAMPLES); do $(CRLF) $$f > $(SD)/EXAMPLES/$$(basename $$f) || exit 1; done
+	@echo "Copy $(SD) to the root of the SD card."
+
+# ---------------------------------------------------------------------------
 # make verify: prove the sources still assemble to the user's original ROMs.
 #  - src/firmware (our sjasmplus port of the 6128 OS) vs roms/os6128.rom
 #    (only meaningful while src/firmware is unmodified, i.e. before the Next
@@ -97,3 +114,30 @@ basic-tests: all emu
 	# SD card (nexemu -H: esxDOS calls on a host folder)
 	python3 tools/nexemu/sdfixtures.py $(BUILD)/sdtest
 	$(RUNBAS) --emu-arg=-H --emu-arg=$(BUILD)/sdtest --out $(BUILD)/test-disc tests/basic/disc.bas
+	# no /LOCOBASIC: the DOS stays in the .NEX's folder
+	python3 tools/nexemu/sdfixtures.py --home $(BUILD)/hometest
+	$(RUNBAS) --emu-arg=-H --emu-arg=$(BUILD)/hometest --emu-arg=-c --emu-arg=/APPS/LOCO/ \
+		--out $(BUILD)/test-home tests/basic/home.bas
+	$(MAKE) example-tests
+
+# The examples, as make sd packs them: each is RUN from a copy of the SD
+# folder (so the DOS starts in /LOCOBASIC), runs for a while (with keys typed
+# for the ones that wait for them), then BREAK; it must not have stopped
+# with a BASIC error, and must have printed its last line.
+EXRUN := $(RUNBAS) --emu-arg=-H --emu-arg=$(BUILD)/extest
+.PHONY: example-tests
+example-tests: sd emu
+	rm -rf build/extest
+	mkdir -p $(BUILD)/extest
+	cp -R $(SD) $(BUILD)/extest/
+	for x in TEXT GRAPHICS SOUND TUNE MATHS; do \
+		$(EXRUN) --file EXAMPLES/$$x --run 4000 --out $(BUILD)/ex-$$x --expect "End of $$x.BAS" || exit 1; \
+	done
+	$(EXRUN) --file EXAMPLES/KEYS --run 1200 --out $(BUILD)/ex-KEYS --expect "End of KEYS.BAS" \
+		--type '100:ab\n' --type '300:\n' --type '500:x y\n' --type '700:\I1\I\n'
+	$(EXRUN) --file EXAMPLES/EVENTS --run 2000 --out $(BUILD)/ex-EVENTS --expect "End of EVENTS.BAS" \
+		--type '300:\e'
+	# FILES handles a 'not found' (ERR 32) itself
+	$(EXRUN) --file EXAMPLES/FILES --run 1500 --out $(BUILD)/ex-FILES --expect "End of FILES.BAS" --allow-err 32
+	# MENU: choose 4 (TUNE), which CHAINs back to MENU at its end
+	$(EXRUN) --file EXAMPLES/MENU --run 1500 --out $(BUILD)/ex-MENU --expect "Press 1 to 8" --type '150:4'

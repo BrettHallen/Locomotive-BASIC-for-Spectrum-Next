@@ -27,7 +27,19 @@ No Amstrad ROM images are included. Put your own `basic11.rom` (CPC6128 BASIC 1.
 Requires [sjasmplus](https://github.com/z00m128/sjasmplus).
 
     make            # builds build/locobasic.nex
+    make sd         # builds build/sd/LOCOBASIC: the folder for the SD card
+    make verify     # the sources still assemble to the original ROMs
+    make smoke      # headless tests in tools/nexemu (BASIC tests, examples)
     make clean
+
+## On the Next
+
+`make sd` makes `build/sd/LOCOBASIC/` with `LOCOBASIC.NEX`, a `README.TXT`
+for users (starting it, the keys, the file commands) and `EXAMPLES/`, the
+commented BASIC programs from `examples/` (as ASCII files with CR LF). Copy
+the `LOCOBASIC` folder to the root of the SD card and start `LOCOBASIC.NEX`
+from the Browser. Its file commands work in `/LOCOBASIC` (see
+[docs/sd-card.md](docs/sd-card.md)); `RUN "EXAMPLES/MENU"` runs the examples.
 
 ## Layout
 
@@ -35,6 +47,10 @@ Requires [sjasmplus](https://github.com/z00m128/sjasmplus).
 - `reference/`  Bread80's labelled CPC sources, unmodified, for reference
 - `roms/`       user-supplied ROM images (not committed)
 - `docs/`       design notes
+- `examples/`   example BASIC programs for the SD card (`make sd`)
+- `package/`    README.TXT for the SD card folder
+- `tests/`      BASIC test programs run by `make smoke`
+- `tools/`      the headless test emulator and its helpers
 
 ## Credits
 

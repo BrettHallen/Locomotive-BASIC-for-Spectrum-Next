@@ -1,9 +1,13 @@
 ' SD card files through the AMSDOS replacement. Run with nexemu -H on a folder
 ' made by tools/nexemu/sdfixtures.py: FIX.BIN (a binary with a header written
 ' by another program), DSKFILE.BAS (an ASCII line padded with &1A to 128
-' bytes, as extracted from a .DSK image) and a folder SUB.
+' bytes, as extracted from a .DSK image) and a folder SUB, all in /LOCOBASIC,
+' and ROOT.TXT in the root.
 10 MEMORY &8FFF:POKE &9F00,0:e=0:n=0:ON ERROR GOTO 900
 20 MODE 1:PRINT "SD test"
+' the DOS starts in /LOCOBASIC: ROOT.TXT is not here but one folder up
+22 d=0:OPENIN "root.txt":IF d<>146 THEN c=12:GOSUB 800:CLOSEIN
+24 OPENIN "/root.txt":LINE INPUT #9,a$:CLOSEIN:IF a$<>"root" THEN c=13:GOSUB 800
 ' ASCII files: OPENOUT, PRINT #9, WRITE #9 / OPENIN, LINE INPUT #9, INPUT #9, EOF
 30 OPENOUT "data.txt":PRINT #9,"hello";42:WRITE #9,"a,b",3.5:PRINT #9,"line two":CLOSEOUT
 40 OPENIN "data.txt":LINE INPUT #9,a$:IF a$<>"hello 42 " THEN c=1:GOSUB 800

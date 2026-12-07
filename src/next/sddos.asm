@@ -161,15 +161,37 @@ _dos_init_1:
         inc     de
         djnz    _dos_init_1
         call    cmd_disc
-        ;; default folder: /CPC if there is one, else stay where NextZXOS
-        ;; started us (the .NEX's folder when run from the Browser)
-        ld      hl,dos_cpc_dir
-        call    dos_chdir
+        call    dos_home
         pop     hl
         pop     de
         scf
         ret
-dos_cpc_dir:    defb "/CPC",0
+
+;; Default folder: /LOCOBASIC if there is one, else the folder NextZXOS
+;; started us in (the .NEX's folder when run from the Browser). That folder
+;; is remembered at the first start, so a CPC reset goes back to it too.
+dos_home:
+        ld      a,(dos_start_set)
+        or      a
+        jr      nz,_dos_home_1
+        ld      a,F_GETCWD
+        ld      (esx_fn),a
+        ld      a,'*'
+        ld      hl,dos_start_dir
+        call    esx_call_buf
+        jr      c,_dos_home_1
+        ld      a,1
+        ld      (dos_start_set),a
+_dos_home_1:
+        ld      hl,dos_home_dir
+        call    dos_chdir
+        ret     nc
+        ld      a,(dos_start_set)
+        or      a
+        ret     z
+        ld      hl,dos_start_dir
+        jp      dos_chdir
+dos_home_dir:   defb "/LOCOBASIC",0
 
 ;;=============================================================================
 ;; |DISC |DISC.IN |DISC.OUT |TAPE |TAPE.IN |TAPE.OUT
@@ -2030,6 +2052,8 @@ dos_path:       defs NM_FULL_LEN
 dos_path2:      defs NM_FULL_LEN
 dos_hdr:        defs 128
 dos_dirent:     defs 300
+dos_start_set:  defb 0            ; dos_start_dir is set (kept across CPC resets)
+dos_start_dir:  defs 262          ; the folder NextZXOS started us in
 dos_code_end:
         ASSERT dos_code_end <= $e000
         ORG $e000

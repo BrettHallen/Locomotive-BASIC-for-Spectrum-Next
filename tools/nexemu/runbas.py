@@ -2,6 +2,16 @@
 """Type a BASIC test program into nexemu, run it and check the result.
 
 usage: runbas.py [options] prog.bas
+       runbas.py --file NAME --run N [options]
+
+With --file, nothing is typed in: RUN "NAME" loads the program from the SD
+card (give --emu-arg=-H --emu-arg=folder), it runs for N frames, then BREAK
+twice and  POKE &9F01,ERR:POKE &9F02,ERL...:POKE &9F00,&AA  are typed. So
+any BASIC error the program stopped with fails the test (ERR stays 0 after
+a BREAK). --type F:text types text F frames after the RUN (repeatable).
+--expect TEXT: the screen must show TEXT at the end (e.g. the program's
+last message, to show it got there). --allow-err N: error N (e.g. 32, a
+disc error the program handled itself) is not a failure.
 
 The program reports back through CPC memory (it must start with MEMORY &9EFF
 or lower):  POKE &9F01,errors : POKE &9F02..,extra : POKE &9F00,&AA  when done.
@@ -47,7 +57,12 @@ def cpc_phys(addr):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('prog')
+    ap.add_argument('prog', nargs='?')
+    ap.add_argument('--file')
+    ap.add_argument('--run', type=int, default=500)
+    ap.add_argument('--type', action='append', default=[])
+    ap.add_argument('--expect')
+    ap.add_argument('--allow-err', type=int, action='append', default=[])
     ap.add_argument('--pre')
     ap.add_argument('--out')
     ap.add_argument('--frames', type=int, default=3000)
@@ -62,16 +77,35 @@ def main():
     ap.add_argument('--ay')
     a = ap.parse_args()
 
-    lines = [l.rstrip('\r\n') for l in open(a.prog)]
-    lines = [l for l in lines if l.strip() and not l.lstrip().startswith("'")]
-    text = '\\n'.join(lines) + '\\n'
-    text += (a.pre + ':GOTO 10' if a.pre else 'RUN') + '\\n'
-    out = a.out or os.path.join('build', os.path.splitext(os.path.basename(a.prog))[0])
     gap = int(a.typing.split(',')[1])
-    plain = text.replace('\\n', '\n')
-    typed_end = 160 + len(plain) * gap + plain.count('\n') * 22
+
+    def typing_time(t):
+        plain = t.replace('\\n', '\n')
+        return len(plain) * gap + plain.count('\n') * 22
+
+    if a.file:
+        prog = a.file
+        text = 'RUN "%s"\\n' % a.file
+        start = 160 + typing_time(text)
+        tail = ('\\e\\e\\nPOKE &9F01,ERR:POKE &9F02,ERL AND 255:'
+                'POKE &9F03,INT(ERL/256):POKE &9F00,&AA\\n')
+        typed_end = start + a.run + typing_time(tail)
+        extra = []                # typed in order: each waits for the one before
+        for t in a.type:
+            f, txt = t.split(':', 1)
+            extra += ['-t', '%d:%s' % (start + int(f), txt)]
+        extra += ['-t', '%d:%s' % (start + a.run, tail)]
+    else:
+        prog = a.prog
+        lines = [l.rstrip('\r\n') for l in open(a.prog)]
+        lines = [l for l in lines if l.strip() and not l.lstrip().startswith("'")]
+        text = '\\n'.join(lines) + '\\n'
+        text += (a.pre + ':GOTO 10' if a.pre else 'RUN') + '\\n'
+        typed_end = 160 + typing_time(text)
+        extra = []
+    out = a.out or os.path.join('build', os.path.splitext(os.path.basename(prog))[0])
     args = [a.emu, a.nex, '-Z', '-f', str(typed_end + a.frames), '-k', a.typing,
-            '-t', '160:' + text,
+            '-t', '160:' + text] + extra + [
             '-q', '%d,0xaa,%d' % (cpc_phys(0x9f00), max(a.settle, 70 if a.flash is not None else 0)),
             '-s', '999999:%s.ram' % out, '-s', '999999:%s.ppm' % out]
     if a.flash is not None:
@@ -83,7 +117,7 @@ def main():
         args += ['-A', out + '.ay']
     args += a.emu_arg
     r = subprocess.run(args, stderr=subprocess.PIPE, text=True)
-    name = os.path.basename(a.prog) + (' [%s]' % a.pre if a.pre else '')
+    name = os.path.basename(prog) + (' [%s]' % a.pre if a.pre else '')
     if r.returncode:
         print('%s: emulator stopped (%d)\n%s' % (name, r.returncode, r.stderr[-2000:]))
         return 1
@@ -93,10 +127,20 @@ def main():
         return 1
     fails = 0
     errs = ram[cpc_phys(0x9f01)]
-    if errs:
+    if a.file and errs and errs not in a.allow_err:
+        print('%s: stopped with error %d in line %d' % (
+            name, errs, ram[cpc_phys(0x9f02)] | ram[cpc_phys(0x9f03)] << 8))
+        fails += 1
+    elif errs and not a.file:
         print('%s: %d check(s) failed in the program; codes at &9F02: %s' % (
             name, errs, ' '.join('%d' % b for b in ram[cpc_phys(0x9f02):cpc_phys(0x9f02) + 16])))
         fails += 1
+    if a.expect:
+        c = subprocess.run([sys.executable, os.path.join(HERE, 'screentext.py'), out + '.ram',
+                            'build/locobasic.sym'], capture_output=True, text=True)
+        if a.expect not in c.stdout:
+            print('%s: the screen does not show "%s":\n%s' % (name, a.expect, c.stdout.rstrip()))
+            fails += 1
     if not a.no_l2:
         c = subprocess.run([sys.executable, os.path.join(HERE, 'l2check.py'), out + '.ram',
                             'build/locobasic.sym'], capture_output=True, text=True)

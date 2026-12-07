@@ -8,9 +8,12 @@ changed: they see a background ROM in ROM 7, as on a 6128.
 
 ## For the user
 
-**Folder.** At start-up the DOS changes to `/CPC` on the SD card if that
-folder exists. Otherwise it stays in the folder NextZXOS started it in: the
-.NEX file's folder when it was started from the Browser. `|CD` changes folder.
+**Folder.** At start-up the DOS changes to `/LOCOBASIC` on the SD card if
+that folder exists (`make sd` builds it: copy it to the card's root).
+Otherwise it uses the folder NextZXOS started it in: the .NEX file's folder
+when it was started from the Browser. That folder is remembered, so a CPC
+reset (which does not reload the .NEX) goes back to it as well. `|CD`
+changes folder.
 
 **Files.** CPC files as AMSDOS writes them, so files extracted from .DSK
 images (with a disc image tool such as iDSK or cpcxfs) work, and files saved
@@ -81,7 +84,9 @@ initialisation at &C006, which:
   jumpblock entries at them with `JP` (`|DISC`). The `RET` is needed because
   a FAR CALL returns to the byte after its address, which in the jumpblock
   would be the next entry;
-- changes to `/CPC` if it exists.
+- changes to `/LOCOBASIC` if it exists, else to the folder NextZXOS
+  started it in (read with `F_GETCWD` at the first start and kept in the
+  DOS's pages: `dos_home`).
 
 The commands are found by `KL FIND COMMAND` in the ROM's name table, as
 AMSDOS's are.
@@ -131,9 +136,11 @@ while the card is busy. A CPC's disc access does the same.
 
 `nexemu -H folder` emulates the esxDOS file calls on a folder of the host
 (only the calls the DOS makes; case-insensitive names, 8.3 short names for
-`F_READDIR`). `tools/nexemu/sdfixtures.py` makes a test folder, and
-`tests/basic/disc.bas` (in `make basic-tests`) covers everything above
-except `|TAPE`. `tools/nexemu/screentext.py dump.ram build/locobasic.sym`
+`F_READDIR`); `-c /path/` sets the folder it starts in, as NextZXOS does
+for the .NEX's folder. `tools/nexemu/sdfixtures.py` makes the test folders.
+In `make basic-tests`, `tests/basic/disc.bas` covers everything above
+except `|TAPE` (its files are in `/LOCOBASIC`), and `tests/basic/home.bas`
+the fallback to the start folder when there is no `/LOCOBASIC`. `tools/nexemu/screentext.py dump.ram build/locobasic.sym`
 prints the CPC screen as text, to see messages and `|DIR` listings.
 
 The emulator does not run NextZXOS, so the call method itself (paging,

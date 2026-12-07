@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
-"""Make the SD card folder tests/basic/disc.bas runs on (nexemu -H folder).
+"""Make the SD card folders the disc tests run on (nexemu -H folder).
 
-usage: sdfixtures.py folder     (emptied first)
+usage: sdfixtures.py folder          (emptied first)
+  tests/basic/disc.bas: the files go in folder/LOCOBASIC, the DOS's default
+  folder, and folder/ROOT.TXT shows whether it went there
+usage: sdfixtures.py --home folder
+  tests/basic/home.bas: no /LOCOBASIC; the .NEX's folder is /APPS/LOCO
+  (nexemu -c /APPS/LOCO/), with HOME.TXT in it
 """
 import os
 import shutil
@@ -23,9 +28,20 @@ def amsdos_header(name, ext, ftype, load, length, entry=0):
     return bytes(h)
 
 
-d = sys.argv[1]
-shutil.rmtree(d, ignore_errors=True)
+if sys.argv[1] == '--home':
+    d = sys.argv[2]
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(os.path.join(d, 'APPS', 'LOCO'))
+    with open(os.path.join(d, 'APPS', 'LOCO', 'HOME.TXT'), 'wb') as f:
+        f.write(b'home\r\n\x1a')
+    sys.exit(0)
+
+root = sys.argv[1]
+shutil.rmtree(root, ignore_errors=True)
+d = os.path.join(root, 'LOCOBASIC')
 os.makedirs(os.path.join(d, 'SUB'))
+with open(os.path.join(root, 'ROOT.TXT'), 'wb') as f:
+    f.write(b'root\r\n\x1a')
 data = bytes([1, 2, 3, 4])
 with open(os.path.join(d, 'FIX.BIN'), 'wb') as f:       # padded to records, as on a disc
     f.write(amsdos_header('FIX', 'BIN', 2, 0x9100, len(data)) + data + bytes(124))

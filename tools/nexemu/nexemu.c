@@ -22,6 +22,8 @@
  *   -T              print the last PCs and registers at exit
  *   -H dir          SD card: esxDOS calls (RST $08 with ROM 3 in slots 0/1 and
  *                   DivMMC automap on) work on files in host folder dir
+ *   -c folder       with -H: the current folder at start (default /), as
+ *                   NextZXOS leaves it in the .NEX's folder
  * Debugging and timing options are listed in docs/firmware-port.md.
  *
  * Interrupts follow the core source: a line interrupt fires at pixel clock
@@ -478,6 +480,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "-f")) frames = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-T")) trace = 1;
         else if (!strcmp(argv[i], "-H")) esx_root = argv[++i];
+        else if (!strcmp(argv[i], "-c")) snprintf(esx_cwd, sizeof esx_cwd, "%s", argv[++i]);
         else if (!strcmp(argv[i], "-N")) tracen = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-S")) tstart = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-P")) prof = 1;
