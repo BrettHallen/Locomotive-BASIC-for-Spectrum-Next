@@ -16,8 +16,7 @@ reset (which does not reload the .NEX) goes back to it as well. `|CD`
 changes folder.
 
 **Files.** CPC files as AMSDOS writes them, so files extracted from .DSK
-images (with a disc image tool such as iDSK or cpcxfs) work, and files saved
-here can go back into a .DSK:
+images work, and files saved here can go back into a .DSK:
 
 - BASIC and binary files have AMSDOS's 128-byte header (user, name, type,
   load address, length, entry address, checksum). A file whose first 128
@@ -26,6 +25,19 @@ here can go back into a .DSK:
 - ASCII files (`SAVE "x",A`, `OPENOUT`) have no header. A file that is not a
   whole number of 128-byte records gets a &1A end-of-file byte, and a &1A
   ends an ASCII file on reading (the padding of files from .DSK images).
+
+**BASIC programs from .DSK images.** `tools/cpcfiles.py` (Python 3, on a
+PC or Mac, not on the Next) lists a .DSK image (standard or extended, DATA
+or SYSTEM format) and copies out its BASIC programs, tokenised or ASCII,
+and its ASCII text files (the data files programs read with `OPENIN`),
+ready for the SD card:
+
+    python3 tools/cpcfiles.py list GAME.DSK
+    python3 tools/cpcfiles.py extract GAME.DSK -o /Volumes/NEXT/LOCOBASIC
+
+Binaries and screens are listed as skipped, since the aim is to run BASIC
+programs, not CPC software in general. Tests:
+`tests/tools/test_cpcfiles.py` (in `make smoke`).
 
 **Names.** `[user][drive:]name[.type]`, upper-cased, the name up to 8
 characters and the type up to 3. User and drive are accepted and ignored.

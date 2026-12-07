@@ -6,6 +6,10 @@ natively on the Next. Programs see a CPC 6128: the same BASIC,
 screen modes, colours, sound and keyboard, with files kept on
 the SD card instead of floppy discs.
 
+Not a CPC emulator (that's the Amstrad CPC core's job): just
+Locomotive BASIC on the Next, for a bit of nostalgic fun.
+CPC games and machine code software are out of scope.
+
 
 STARTING
 --------
@@ -93,6 +97,14 @@ Without a type, LOAD tries NAME, then NAME.BAS, then NAME.BIN.
   |CD,"folder"              change folder (|CD,".." goes up)
 
 Saving over a file keeps the old one as NAME.BAK.
+
+BASIC programs on .DSK disc images: copy them out on a PC or
+Mac with tools/cpcfiles.py from the project (Python 3):
+    python3 cpcfiles.py extract GAME.DSK -o LOCOBASIC
+It takes out BASIC programs and text files, not machine code.
+Games and other machine code software for the CPC are not what
+this is for: most of them use the CPC hardware directly and
+will not work.
 
 (The | character is SYMBOL SHIFT + S.)
 

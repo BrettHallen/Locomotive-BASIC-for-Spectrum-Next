@@ -1,39 +1,32 @@
 #!/usr/bin/env python3
-"""CPC disc and tape images <-> files for the Next's SD card.
+"""Take the BASIC programs (and text files) out of CPC .DSK disc images.
 
-Locomotive BASIC on the Next reads CPC files straight from the SD card, as
-AMSDOS writes them: BASIC and binary files with a 128-byte AMSDOS header,
-ASCII files without one (see docs/sd-card.md). This tool takes them out of
-disc and tape images, and makes a disc image from files.
+A PC/Mac tool: Locomotive BASIC on the Next loads CPC files from the SD
+card as AMSDOS writes them (docs/sd-card.md), so the BASIC programs on a
+disc image, and the text files they read, only need copying out of it.
 
 usage:
-  cpcfiles.py list IMAGE                     list the files in a .DSK or .CDT
-  cpcfiles.py extract IMAGE [-o DIR] [--user N] [NAME ...]
-                                             write the files (all, or the
-                                             NAMEs given) to DIR (default .)
-  cpcfiles.py mkdsk OUT.DSK FILE ... [--format data|system] [--extended]
-                                             make a disc image of the files
+  cpcfiles.py list IMAGE.DSK              list the files: * = a BASIC
+                                          program, + = a text file
+  cpcfiles.py extract IMAGE.DSK [-o DIR] [--user N] [NAME ...]
+                                          write those (all, or the NAMEs
+                                          given) to DIR (default .)
 
-Images:
-  .DSK  standard ("MV - CPC") and extended ("EXTENDED CPC DSK") images, in
-        DATA format (sectors &C1-&C9, no reserved tracks), SYSTEM format
-        (&41-&49, two reserved tracks) or IBM format (&01-&08, one); one or
-        two sides (side 0 is read). Deleted files and copy-protected,
-        non-AMSDOS discs are not read.
-  .CDT  (also .TZX) tapes saved by the CPC firmware: standard (ID &10),
-        turbo (ID &11) and pure data (ID &14) blocks holding CPC tape
-        records. Files saved by custom loaders are skipped.
+Images: standard ("MV - CPC") and extended ("EXTENDED CPC DSK") .DSK files
+in DATA format (sectors &C1-&C9) or SYSTEM format (&41-&49, two reserved
+tracks); side 0. Copy-protected discs are not read.
 
-What is written:
-  - files with a valid AMSDOS header (BASIC, binary): the header and the
-    data, up to the length in the header;
-  - ASCII files: the text, up to and including the first &1A (the CP/M
-    end-of-file mark in the last record);
-  - files from tape get an AMSDOS header made from their tape header
-    (ASCII ones: none); 16-character tape names become 8.3 names.
+Extracted: tokenised BASIC programs (AMSDOS header, type BASIC), written
+with the header and up to the length in it, and ASCII files with no header
+(BASIC listings saved with ,A, and the text data files programs read with
+OPENIN), written up to and including the first &1A. An ASCII BASIC listing
+with no type gets .BAS; other names are kept. Binaries and screens are
+listed but not extracted: this project runs BASIC programs, not CPC
+software in general.
 """
 import argparse
 import os
+import re
 import struct
 import sys
 
@@ -42,10 +35,6 @@ def rd(path):
     with open(path, 'rb') as f:
         return f.read()
 
-
-def wr(path, data):
-    with open(path, 'wb') as f:
-        f.write(data)
 
 # ---------------------------------------------------------------- AMSDOS ---
 
@@ -62,40 +51,15 @@ def has_header(data):
     return struct.unpack_from('<H', h, 67)[0] == header_sum(h) and any(h[:67])
 
 
-def make_header(name83, ftype, load, length, entry, user=0):
-    """An AMSDOS header. name83: 11 bytes, space padded."""
-    h = bytearray(128)
-    h[0] = user
-    h[1:12] = name83
-    h[18] = ftype
-    struct.pack_into('<HHBHH', h, 19, length & 0xffff, load, 0xff, length & 0xffff, entry)
-    h[64:67] = (length & 0xffffff).to_bytes(3, 'little')
-    struct.pack_into('<H', h, 67, header_sum(h))
-    return bytes(h)
-
-
 def file_content(raw):
     """A file as read from a disc (whole records) -> its real content."""
     if has_header(raw):
         length = int.from_bytes(raw[64:67], 'little')
         return raw[:128 + length]
     end = raw.find(b'\x1a')
-    return raw if end < 0 else raw[:end + 1]
-
-
-BAD_CHARS = set(b'<>.,;:=?*[]|"/\\ ')
-
-
-def name83(name, default_ext=''):
-    """Any name -> (NAME, EXT): upper case, at most 8 and 3 characters."""
-    name = name.upper()
-    if '.' in name:
-        base, ext = name.rsplit('.', 1)
-    else:
-        base, ext = name, default_ext
-    clean = lambda s, n: bytes(c for c in s.encode('ascii', 'replace')
-                               if 32 < c < 127 and c not in BAD_CHARS)[:n].decode()
-    return clean(base, 8) or 'NONAME', clean(ext, 3)
+    if end >= 0:
+        return raw[:end + 1]
+    return raw.rstrip(b'\0')            # some tools pad with zeros instead
 
 
 def type_name(raw):
@@ -195,215 +159,47 @@ class Disc:
             out.append(key + (bytes(data),))
         return out
 
-
-def write_dsk(path, files, fmt='DATA', extended=False, tracks=40):
-    """files: [(name, ext, content)]; content as it goes on the disc."""
-    first, reserved = (0xc1, 0) if fmt == 'DATA' else (0x41, 2)
-    spt = 9
-    nblocks = ((tracks - reserved) * spt * 512) // 1024
-    secs = [bytearray(b'\xe5' * 512) for _ in range((tracks - reserved) * spt)]
-    dirents = []
-    nextblk = 2                           # blocks 0, 1: the directory
-    for name, ext, content in files:
-        recs = (len(content) + 127) // 128
-        content = content + (b'\x1a' * (recs * 128 - len(content)) if not has_header(content)
-                             else bytes(recs * 128 - len(content)))
-        extent = 0
-        pos = 0
-        while True:
-            chunk = content[pos:pos + 16384]
-            al = []
-            for i in range(0, len(chunk), 1024):
-                if nextblk >= nblocks:
-                    raise ValueError('disc full')
-                blk = chunk[i:i + 1024].ljust(1024, b'\x1a' if not has_header(content) else b'\0')
-                secs[2 * nextblk][:] = blk[:512]
-                secs[2 * nextblk + 1][:] = blk[512:]
-                al.append(nextblk)
-                nextblk += 1
-            e = bytearray(32)
-            e[1:9] = name.ljust(8).encode()
-            e[9:12] = ext.ljust(3).encode()
-            e[12], e[14] = extent & 31, extent >> 5
-            e[15] = (len(chunk) + 127) // 128
-            e[16:16 + len(al)] = bytes(al)
-            dirents.append(bytes(e))
-            extent += 1
-            pos += 16384
-            if pos >= len(content):
-                break
-    if len(dirents) > 64:
-        raise ValueError('directory full')
-    d = b''.join(dirents).ljust(2048, b'\xe5')
-    for i in range(4):
-        secs[i][:] = d[512 * i:512 * i + 512]
-
-    order = [0, 5, 1, 6, 2, 7, 3, 8, 4]   # sector interleave, as AMSDOS formats
-    tsize = 0x100 + spt * 512
-    hdr = bytearray(0x100)
-    if extended:
-        hdr[:34] = b'EXTENDED CPC DSK File\r\nDisk-Info\r\n'
-    else:
-        hdr[:34] = b'MV - CPCEMU Disk-File\r\nDisk-Info\r\n'
-        struct.pack_into('<H', hdr, 0x32, tsize)
-    hdr[0x22:0x30] = b'cpcfiles.py'.ljust(14)
-    hdr[0x30], hdr[0x31] = tracks, 1
-    if extended:
-        for i in range(tracks):
-            hdr[0x34 + i] = tsize // 256
-    out = bytearray(hdr)
-    for t in range(tracks):
-        ti = bytearray(0x100)
-        ti[:12] = b'Track-Info\r\n'
-        ti[0x10], ti[0x11] = t, 0
-        ti[0x14], ti[0x15], ti[0x16], ti[0x17] = 2, spt, 0x4e, 0xe5
-        data = bytearray()
-        for i, k in enumerate(order):
-            struct.pack_into('<6BH', ti, 0x18 + 8 * i, t, 0, first + k, 2, 0, 0, 512 if extended else 0)
-            if t < reserved:
-                data += b'\xe5' * 512
-            else:
-                data += secs[(t - reserved) * spt + k]
-        out += ti + data
-    with open(path, 'wb') as f:
-        f.write(out)
-
-# ------------------------------------------------------------ CDT images ---
-
-
-def crc16(data):
-    """The CPC tape CRC: CCITT, start &FFFF, inverted."""
-    crc = 0xffff
-    for b in data:
-        crc ^= b << 8
-        for _ in range(8):
-            crc = (crc << 1) ^ 0x1021 if crc & 0x8000 else crc << 1
-            crc &= 0xffff
-    return crc ^ 0xffff
-
-
-def tzx_blocks(data):
-    """The data blocks of a TZX/CDT file: [bytes] (the bytes as recorded)."""
-    if not data.startswith(b'ZXTape!\x1a'):
-        raise ValueError('not a .CDT/.TZX image')
-    pos = 10
-    out = []
-    lens = {0x12: 4, 0x13: None, 0x15: None, 0x18: None, 0x19: None, 0x20: 2, 0x21: None,
-            0x22: 0, 0x23: 2, 0x24: 2, 0x25: 0, 0x26: None, 0x27: 0, 0x28: None,
-            0x2a: 4, 0x2b: 5, 0x30: None, 0x31: None, 0x32: None, 0x33: None, 0x35: None,
-            0x5a: 9}
-    while pos < len(data):
-        bid = data[pos]
-        pos += 1
-        if bid == 0x10:
-            n = struct.unpack_from('<H', data, pos + 2)[0]
-            out.append(data[pos + 4:pos + 4 + n])
-            pos += 4 + n
-        elif bid == 0x11:
-            n = int.from_bytes(data[pos + 15:pos + 18], 'little')
-            out.append(data[pos + 18:pos + 18 + n])
-            pos += 18 + n
-        elif bid == 0x14:
-            n = int.from_bytes(data[pos + 7:pos + 10], 'little')
-            out.append(data[pos + 10:pos + 10 + n])
-            pos += 10 + n
-        elif bid == 0x13:
-            pos += 1 + 2 * data[pos]
-        elif bid == 0x21 or bid == 0x30:
-            pos += 1 + data[pos]
-        elif bid == 0x26:
-            pos += 2 + 2 * struct.unpack_from('<H', data, pos)[0]
-        elif bid == 0x28 or bid == 0x32:
-            pos += 2 + struct.unpack_from('<H', data, pos)[0]
-        elif bid == 0x31:
-            pos += 2 + data[pos + 1]
-        elif bid == 0x33:
-            pos += 1 + 3 * data[pos]
-        elif bid in (0x15, 0x18, 0x19, 0x35):
-            off = 16 if bid == 0x35 else 0
-            n = int.from_bytes(data[pos + off:pos + off + 4], 'little')
-            skip = {0x15: 8, 0x18: 4, 0x19: 4, 0x35: 20}[bid]
-            if bid == 0x15:
-                n = int.from_bytes(data[pos + 5:pos + 8], 'little')
-            pos += skip + n
-        elif bid in lens:
-            pos += lens[bid]
-        else:
-            raise ValueError('TZX block &%02X not known (offset %d)' % (bid, pos - 1))
-    return out
-
-
-def tape_records(block):
-    """A CPC tape record (sync byte, 256-byte segments with CRCs, trailer)
-    -> (sync, data, crc_ok)."""
-    if not block:
-        return None
-    sync, body = block[0], block[1:]
-    data = bytearray()
-    ok = True
-    while len(body) >= 258:
-        seg, crc = body[:256], struct.unpack('>H', body[256:258])[0]
-        if crc16(seg) != crc:
-            ok = False
-        data += seg
-        body = body[258:]
-    return sync, bytes(data), ok
-
-
-def tape_files(data):
-    """[(name16, header of the first block, content, warnings)]."""
-    files = []
-    cur = None
-    hdr = None
-    for block in tzx_blocks(data):
-        rec = tape_records(block)
-        if rec is None:
-            continue
-        sync, body, ok = rec
-        if sync == 0x2c and len(body) >= 64:
-            hdr = body[:64]
-            if not ok:
-                hdr = None
-                continue
-            if hdr[23] or cur is None:     # first block of a file
-                cur = [hdr[:16].rstrip(b'\0').decode('ascii', 'replace'), hdr, bytearray(), []]
-                files.append(cur)
-        elif sync == 0x16 and hdr is not None and cur is not None:
-            n = struct.unpack_from('<H', hdr, 19)[0]
-            if not ok:
-                cur[3].append('CRC error in block %d' % hdr[16])
-            cur[2] += body[:n]
-            hdr = None
-    return [(n, h, bytes(c), w) for n, h, c, w in files]
-
-
-def tape_to_file(name16, hdr, content):
-    """A tape file -> (NAME, EXT, bytes for the SD card)."""
-    ftype = hdr[18]
-    kind = (ftype >> 1) & 7
-    ext = {0: 'BAS', 1: 'BIN'}.get(kind, '')
-    base, ext = name83(name16, ext)
-    if kind == 3:                         # ASCII
-        return base, ext, content
-    load, length, entry = struct.unpack_from('<H', hdr, 21)[0], len(content), \
-        struct.unpack_from('<H', hdr, 26)[0]
-    n83 = base.ljust(8).encode() + ext.ljust(3).encode()
-    return base, ext, make_header(n83, ftype, load, length, entry) + content
-
 # ------------------------------------------------------------------- CLI ---
 
 
+def is_basic(raw):
+    """A BASIC program: tokenised (header type 0 or 1), or ASCII text whose
+    first lines are each a line number, a space and a statement."""
+    if has_header(raw):
+        return raw[18] & 0x0e == 0
+    text = raw.split(b'\x1a')[0].split(b'\0')[0]
+    if any(c not in (9, 10, 13) and not 32 <= c < 127 for c in text):
+        return False
+    lines = [l for l in text.replace(b'\r', b'\n').split(b'\n') if l.strip()][:5]
+    return bool(lines) and all(re.match(rb' *[0-9]{1,5} +[A-Za-z\'"|?]', l) for l in lines)
+
+
+def is_text(raw):
+    """ASCII: no header, and nothing but text up to the end (&1A or zeros)."""
+    if has_header(raw):
+        return False
+    text = raw.split(b'\x1a')[0].split(b'\0')[0]
+    return bool(text.strip()) and all(c in (9, 10, 12, 13) or 32 <= c < 127 for c in text)
+
+
+def kind(raw):
+    """'basic', 'text' (both extracted) or None (skipped)."""
+    return 'basic' if is_basic(raw) else 'text' if is_text(raw) else None
+
+
+def describe(raw):
+    k = kind(raw)
+    return 'ASCII BASIC' if k == 'basic' and not has_header(raw) else \
+        'ASCII text' if k == 'text' else type_name(raw)
+
+
 def image_files(path):
-    """[(user, NAME, EXT, content, note)] from a .DSK or .CDT."""
-    data = rd(path)
-    if data.startswith(b'ZXTape!'):
-        out = []
-        for name16, hdr, content, warn in tape_files(data):
-            base, ext, body = tape_to_file(name16, hdr, content)
-            out.append((0, base, ext, body, '; '.join(['tape name "%s"' % name16] + warn)))
-        return out
-    disc = Disc(data)
-    return [(u, n, e, file_content(raw), '') for u, n, e, raw in disc.files()]
+    """[(user, NAME, EXT, content, kind)] from a .DSK."""
+    out = []
+    for u, n, e, raw in Disc(rd(path)).files():
+        body = file_content(raw)
+        out.append((u, n, e, body, kind(body)))
+    return out
 
 
 def full(name, ext):
@@ -411,73 +207,59 @@ def full(name, ext):
 
 
 def cmd_list(a):
-    data = rd(a.image)
-    if not data.startswith(b'ZXTape!'):
-        d = Disc(data)
-        print('%s: %s format, %d tracks' % (a.image, d.format, d.tracks))
-    total = 0
-    for user, name, ext, body, note in image_files(a.image):
-        k = '%dK' % ((len(body) + 1023) // 1024)
-        print('%2d  %-12s %6d bytes %5s  %s%s' % (user, full(name, ext), len(body), k,
-                                               type_name(body), '  (' + note + ')' if note else ''))
-        total += 1
-    print('%d file(s)' % total)
+    d = Disc(rd(a.image))
+    print('%s: %s format, %d tracks' % (a.image, d.format, d.tracks))
+    files = image_files(a.image)
+    for user, name, ext, body, k in files:
+        print('%s %2d  %-12s %6d bytes  %s' % ({'basic': '*', 'text': '+'}.get(k, ' '), user,
+                                              full(name, ext), len(body), describe(body)))
+    print('%d file(s): %d BASIC program(s) (*), %d text file(s) (+)' % (
+        len(files), sum(f[4] == 'basic' for f in files), sum(f[4] == 'text' for f in files)))
 
 
 def cmd_extract(a):
     os.makedirs(a.out, exist_ok=True)
     want = {w.upper() for w in a.names}
-    done = set()
-    for user, name, ext, body, note in image_files(a.image):
+    done, found = set(), set()
+    for user, name, ext, body, k in image_files(a.image):
         fn = full(name, ext)
         if a.user is not None and user != a.user:
             continue
         if want and fn not in want and name not in want:
             continue
-        if fn in done:
+        found.update((fn, name))
+        if not k:
+            print('%s: skipped (%s)' % (fn, type_name(body)))
+            continue
+        out = fn if ext or k != 'basic' else name + '.BAS'
+        if out in done:
             print('%s: skipped, a file of that name (user %d) is already written' % (fn, user),
                   file=sys.stderr)
             continue
-        done.add(fn)
-        with open(os.path.join(a.out, fn), 'wb') as f:
+        done.add(out)
+        with open(os.path.join(a.out, out), 'wb') as f:
             f.write(body)
-        print('%s  %d bytes  %s' % (fn, len(body), type_name(body)))
-    missing = want - done - {n.split('.')[0] for n in done}
+        print('%s  %d bytes  %s' % (out, len(body), describe(body)))
+    missing = want - found
     if missing:
         print('not found: %s' % ' '.join(sorted(missing)), file=sys.stderr)
         return 1
     return 0
 
 
-def cmd_mkdsk(a):
-    files = []
-    for p in a.files:
-        name, ext = name83(os.path.basename(p))
-        files.append((name, ext, rd(p)))
-    write_dsk(a.out, files, a.format.upper(), a.extended)
-    print('%s: %d file(s), %s format%s' % (a.out, len(files), a.format.upper(),
-                                          ', extended' if a.extended else ''))
-    return 0
-
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     sub = ap.add_subparsers(dest='cmd', required=True)
-    p = sub.add_parser('list', help='list the files in an image')
+    p = sub.add_parser('list', help='list the files in a .DSK image')
     p.add_argument('image')
-    p = sub.add_parser('extract', help='write files from an image')
+    p = sub.add_parser('extract', help='write the BASIC programs and text files in a .DSK image')
     p.add_argument('image')
     p.add_argument('names', nargs='*')
     p.add_argument('-o', '--out', default='.')
     p.add_argument('--user', type=int)
-    p = sub.add_parser('mkdsk', help='make a .DSK image from files')
-    p.add_argument('out')
-    p.add_argument('files', nargs='+')
-    p.add_argument('--format', choices=['data', 'system'], default='data')
-    p.add_argument('--extended', action='store_true')
     a = ap.parse_args(argv)
     try:
-        return {'list': cmd_list, 'extract': cmd_extract, 'mkdsk': cmd_mkdsk}[a.cmd](a) or 0
+        return {'list': cmd_list, 'extract': cmd_extract}[a.cmd](a) or 0
     except (ValueError, OSError) as e:
         print('%s: %s' % (a.cmd, e), file=sys.stderr)
         return 1

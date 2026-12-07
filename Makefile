@@ -93,6 +93,7 @@ smoke: all emu
 		python3 tools/nexemu/l2check.py $(BUILD)/smoke-mode$$md.ram $(BUILD)/locobasic.sym || exit 1; \
 	done
 	python3 tools/nexemu/ppm2png.py $(BUILD)/smoke-*.ppm
+	python3 tests/tools/test_cpcfiles.py
 	$(MAKE) basic-tests
 
 # BASIC test programs (tests/basic): typed in, run, checked (tools/nexemu/runbas.py)

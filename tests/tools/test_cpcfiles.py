@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Tests for tools/cpcfiles.py (run: python3 tests/tools/test_cpcfiles.py)."""
+"""Tests for tools/cpcfiles.py (run: python3 tests/tools/test_cpcfiles.py).
+
+The disc images are made here (make_header, write_dsk), laid out as AMSDOS
+formats them: directory in blocks 0-1, 1K blocks, 16K per directory entry.
+"""
 import io
 import os
 import struct
@@ -10,17 +14,115 @@ from contextlib import redirect_stdout, redirect_stderr
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'tools'))
 import cpcfiles as cf  # noqa: E402
-from cpcfiles import rd, wr  # noqa: E402
+from cpcfiles import rd  # noqa: E402
+
+
+def wr(path, data):
+    with open(path, 'wb') as f:
+        f.write(data)
+
+
+def make_header(name83, ftype, load, length, entry, user=0):
+    """An AMSDOS header. name83: 11 bytes, space padded."""
+    h = bytearray(128)
+    h[0] = user
+    h[1:12] = name83
+    h[18] = ftype
+    struct.pack_into('<HHBHH', h, 19, length & 0xffff, load, 0xff, length & 0xffff, entry)
+    h[64:67] = (length & 0xffffff).to_bytes(3, 'little')
+    struct.pack_into('<H', h, 67, cf.header_sum(h))
+    return bytes(h)
+
+
+
+def write_dsk(path, files, fmt='DATA', extended=False, tracks=40):
+    """files: [(name, ext, content)]; content as it goes on the disc."""
+    first, reserved = (0xc1, 0) if fmt == 'DATA' else (0x41, 2)
+    spt = 9
+    nblocks = ((tracks - reserved) * spt * 512) // 1024
+    secs = [bytearray(b'\xe5' * 512) for _ in range((tracks - reserved) * spt)]
+    dirents = []
+    nextblk = 2                           # blocks 0, 1: the directory
+    for name, ext, content in files:
+        recs = (len(content) + 127) // 128
+        content = content + (b'\x1a' * (recs * 128 - len(content)) if not cf.has_header(content)
+                             else bytes(recs * 128 - len(content)))
+        extent = 0
+        pos = 0
+        while True:
+            chunk = content[pos:pos + 16384]
+            al = []
+            for i in range(0, len(chunk), 1024):
+                if nextblk >= nblocks:
+                    raise ValueError('disc full')
+                blk = chunk[i:i + 1024].ljust(1024, b'\x1a' if not cf.has_header(content) else b'\0')
+                secs[2 * nextblk][:] = blk[:512]
+                secs[2 * nextblk + 1][:] = blk[512:]
+                al.append(nextblk)
+                nextblk += 1
+            e = bytearray(32)
+            e[1:9] = name.ljust(8).encode()
+            e[9:12] = ext.ljust(3).encode()
+            e[12], e[14] = extent & 31, extent >> 5
+            e[15] = (len(chunk) + 127) // 128
+            e[16:16 + len(al)] = bytes(al)
+            dirents.append(bytes(e))
+            extent += 1
+            pos += 16384
+            if pos >= len(content):
+                break
+    if len(dirents) > 64:
+        raise ValueError('directory full')
+    d = b''.join(dirents).ljust(2048, b'\xe5')
+    for i in range(4):
+        secs[i][:] = d[512 * i:512 * i + 512]
+
+    order = [0, 5, 1, 6, 2, 7, 3, 8, 4]   # sector interleave, as AMSDOS formats
+    tsize = 0x100 + spt * 512
+    hdr = bytearray(0x100)
+    if extended:
+        hdr[:34] = b'EXTENDED CPC DSK File\r\nDisk-Info\r\n'
+    else:
+        hdr[:34] = b'MV - CPCEMU Disk-File\r\nDisk-Info\r\n'
+        struct.pack_into('<H', hdr, 0x32, tsize)
+    hdr[0x22:0x30] = b'cpcfiles.py'.ljust(14)
+    hdr[0x30], hdr[0x31] = tracks, 1
+    if extended:
+        for i in range(tracks):
+            hdr[0x34 + i] = tsize // 256
+    out = bytearray(hdr)
+    for t in range(tracks):
+        ti = bytearray(0x100)
+        ti[:12] = b'Track-Info\r\n'
+        ti[0x10], ti[0x11] = t, 0
+        ti[0x14], ti[0x15], ti[0x16], ti[0x17] = 2, spt, 0x4e, 0xe5
+        data = bytearray()
+        for i, k in enumerate(order):
+            struct.pack_into('<6BH', ti, 0x18 + 8 * i, t, 0, first + k, 2, 0, 0, 512 if extended else 0)
+            if t < reserved:
+                data += b'\xe5' * 512
+            else:
+                data += secs[(t - reserved) * spt + k]
+        out += ti + data
+    with open(path, 'wb') as f:
+        f.write(out)
 
 
 def amsdos(name, ext, ftype, load, body, entry=0):
     n83 = name.ljust(8).encode() + ext.ljust(3).encode()
-    return cf.make_header(n83, ftype, load, len(body), entry) + body
+    return make_header(n83, ftype, load, len(body), entry) + body
 
 
 BASIC = amsdos('PROG', 'BAS', 0, 0x170, bytes(range(200)))
-BIG = amsdos('BIG', 'BIN', 2, 0x4000, bytes((i * 7) & 0xff for i in range(40000)), 0x4000)
+BIGBAS = amsdos('BIG', 'BAS', 0, 0x170, bytes((i * 7) & 0xff for i in range(40000)))
+BINARY = amsdos('CODE', 'BIN', 2, 0x4000, b'\xc9' * 300, 0x4000)
 ASCII = b'10 PRINT "HELLO"\r\n20 GOTO 10\r\n\x1a'
+DATA = b'12,34\r\nhello\r\n\x1a'
+NUMS = b' 57 \r\n 46 \r\n\x1a'           # data with no type, as HauntedHouse.dsk's HOUSE
+RAW = bytes(range(256)) * 2                  # a headerless binary
+FILES = [('PROG', 'BAS', BASIC), ('BIG', 'BAS', BIGBAS), ('CODE', 'BIN', BINARY),
+         ('HELLO', '', ASCII), ('SCORES', 'DAT', DATA), ('HOUSE', '', NUMS),
+         ('RAW', 'BIN', RAW)]
 
 
 def run(*argv):
@@ -30,102 +132,94 @@ def run(*argv):
     return rc, out.getvalue(), err.getvalue()
 
 
-class Header(unittest.TestCase):
+class Basics(unittest.TestCase):
     def test_header(self):
         self.assertTrue(cf.has_header(BASIC))
         self.assertFalse(cf.has_header(ASCII))
         self.assertFalse(cf.has_header(bytes(128)))
-        h = BIG[:128]
-        self.assertEqual(int.from_bytes(h[64:67], 'little'), 40000)
-        self.assertEqual(struct.unpack_from('<H', h, 21)[0], 0x4000)
 
     def test_content(self):
         self.assertEqual(cf.file_content(BASIC + bytes(56)), BASIC)
         self.assertEqual(cf.file_content(ASCII + b'\x1a' * 50), ASCII)
 
-    def test_names(self):
-        self.assertEqual(cf.name83('hello world.bas'), ('HELLOWOR', 'BAS'))
-        self.assertEqual(cf.name83('Elite', 'BIN'), ('ELITE', 'BIN'))
-        self.assertEqual(cf.name83('a.b.c'), ('AB', 'C'))
-        self.assertEqual(cf.name83('***'), ('NONAME', ''))
+    def test_is_basic(self):
+        self.assertTrue(cf.is_basic(BASIC))
+        self.assertTrue(cf.is_basic(ASCII))
+        self.assertFalse(cf.is_basic(BINARY))
+        self.assertFalse(cf.is_basic(DATA))
+        self.assertFalse(cf.is_basic(b'\x1a' * 128))
+        self.assertFalse(cf.is_basic(b' 57 \r\n 46 \r\n\x1a'))     # numbers, one a line
+        # ASCII padded with zeros, not &1A
+        z = b'10 MEMORY &3FFF:LOAD"X":CALL &4000\r\n'
+        self.assertEqual(cf.file_content(z + bytes(90)), z)
+        self.assertTrue(cf.is_basic(z + bytes(90)))
+
+    def test_kind(self):
+        self.assertEqual(cf.kind(BASIC), 'basic')
+        self.assertEqual(cf.kind(ASCII), 'basic')
+        self.assertEqual(cf.kind(DATA), 'text')
+        self.assertEqual(cf.kind(NUMS), 'text')
+        self.assertIsNone(cf.kind(BINARY))
+        self.assertIsNone(cf.kind(RAW))
+        self.assertIsNone(cf.kind(b'\x1a' * 128))
 
 
 class Dsk(unittest.TestCase):
     def roundtrip(self, fmt, extended):
         with tempfile.TemporaryDirectory() as d:
-            for n, b in (('PROG.BAS', BASIC), ('BIG.BIN', BIG), ('TEXT.TXT', ASCII)):
-                wr(os.path.join(d, n), b)
             img = os.path.join(d, 'T.DSK')
-            rc, out, _ = run('mkdsk', img, *[os.path.join(d, n) for n in ('PROG.BAS', 'BIG.BIN', 'TEXT.TXT')],
-                             '--format', fmt, *(['--extended'] if extended else []))
-            self.assertEqual(rc, 0)
-            data = rd(img)
-            self.assertTrue(data.startswith(b'EXTENDED' if extended else b'MV - CPC'))
-            disc = cf.Disc(data)
-            self.assertEqual(disc.format, fmt.upper())
+            write_dsk(img, FILES, fmt, extended)
+            self.assertEqual(cf.Disc(rd(img)).format, fmt)
             rc, out, _ = run('list', img)
             self.assertEqual(rc, 0)
-            self.assertIn('PROG.BAS', out)
-            self.assertIn('BIG.BIN', out)
-            self.assertIn('ASCII', out)
-            self.assertIn('3 file(s)', out)
+            self.assertIn('7 file(s): 3 BASIC program(s) (*), 2 text file(s) (+)', out)
+            self.assertIn('* ', out.split('PROG.BAS')[0].splitlines()[-1])
+            self.assertIn('+ ', out.split('SCORES.DAT')[0].splitlines()[-1])
             o = os.path.join(d, 'out')
             rc, out, _ = run('extract', img, '-o', o)
             self.assertEqual(rc, 0)
+            self.assertEqual(sorted(os.listdir(o)),
+                             ['BIG.BAS', 'HELLO.BAS', 'HOUSE', 'PROG.BAS', 'SCORES.DAT'])
             self.assertEqual(rd(os.path.join(o, 'PROG.BAS')), BASIC)
-            self.assertEqual(rd(os.path.join(o, 'BIG.BIN')), BIG)
-            self.assertEqual(rd(os.path.join(o, 'TEXT.TXT')), ASCII)
-            # one file by name, without its type
+            self.assertEqual(rd(os.path.join(o, 'BIG.BAS')), BIGBAS)
+            self.assertEqual(rd(os.path.join(o, 'HELLO.BAS')), ASCII)
+            self.assertIn('CODE.BIN: skipped', out)
+            self.assertIn('RAW.BIN: skipped', out)
+            self.assertEqual(rd(os.path.join(o, 'SCORES.DAT')), DATA)
+            self.assertEqual(rd(os.path.join(o, 'HOUSE')), NUMS)
+            # by name, with or without the type
             o2 = os.path.join(d, 'out2')
-            rc, out, _ = run('extract', img, 'prog', '-o', o2)
+            rc, out, _ = run('extract', img, 'prog', 'hello', '-o', o2)
             self.assertEqual(rc, 0)
-            self.assertEqual(os.listdir(o2), ['PROG.BAS'])
+            self.assertEqual(sorted(os.listdir(o2)), ['HELLO.BAS', 'PROG.BAS'])
             rc, out, err = run('extract', img, 'nothere', '-o', o2)
             self.assertEqual(rc, 1)
             self.assertIn('NOTHERE', err)
 
     def test_data(self):
-        self.roundtrip('data', False)
+        self.roundtrip('DATA', False)
 
     def test_system(self):
-        self.roundtrip('system', False)
+        self.roundtrip('SYSTEM', False)
 
     def test_extended(self):
-        self.roundtrip('data', True)
-
-    def test_layout(self):
-        """DATA format: directory in track 0, sectors &C1-&C4; the first file
-        block (2) at &C5; a 40000+128 byte file takes 3 extents."""
-        with tempfile.TemporaryDirectory() as d:
-            img = os.path.join(d, 'L.DSK')
-            cf.write_dsk(img, [('BIG', 'BIN', BIG)])
-            disc = cf.Disc(rd(img))
-            e = disc.sectors[(0, 0, 0xc1)][:32]
-            self.assertEqual(e[0], 0)
-            self.assertEqual(e[1:12], b'BIG     BIN')
-            self.assertEqual(e[12], 0)
-            self.assertEqual(e[15], 128)
-            self.assertEqual(e[16], 2)
-            self.assertEqual(disc.sectors[(0, 0, 0xc5)][:128], BIG[:128])
-            ents = [x for x in disc.directory() if x[0] == 0]
-            self.assertEqual([x[12] for x in ents], [0, 1, 2])
-            self.assertEqual(ents[2][15], (40128 - 32768 + 127) // 128)
+        self.roundtrip('DATA', True)
 
     def test_deleted_and_users(self):
         with tempfile.TemporaryDirectory() as d:
             img = os.path.join(d, 'U.DSK')
-            cf.write_dsk(img, [('A', 'BAS', BASIC), ('B', 'BAS', BASIC)])
+            write_dsk(img, [('A', 'BAS', BASIC), ('B', 'BAS', BASIC)])
             data = bytearray(rd(img))
-            # entry 0 -> deleted (&E5), entry 1 -> user 3
-            p = 0x100 + 0x100        # track 0 data; the first sector stored is &C1
-            data[p] = 0xe5
-            data[p + 32] = 3
+            p = 0x200                # track 0's data: the first sector stored is &C1
+            data[p] = 0xe5           # A: deleted
+            data[p + 32] = 3         # B: user 3
+            wr(img, data)
             files = cf.Disc(bytes(data)).files()
             self.assertEqual([(u, n) for u, n, e, r in files], [(3, 'B')])
-            img2 = os.path.join(d, 'U2.DSK')
-            wr(img2, data)
-            rc, out, _ = run('extract', img2, '--user', '0', '-o', os.path.join(d, 'o'))
+            rc, out, _ = run('extract', img, '--user', '0', '-o', os.path.join(d, 'o'))
             self.assertEqual(os.listdir(os.path.join(d, 'o')), [])
+            rc, out, _ = run('extract', img, '--user', '3', '-o', os.path.join(d, 'o'))
+            self.assertEqual(os.listdir(os.path.join(d, 'o')), ['B.BAS'])
 
     def test_not_dsk(self):
         with tempfile.TemporaryDirectory() as d:
@@ -134,90 +228,6 @@ class Dsk(unittest.TestCase):
             rc, out, err = run('list', p)
             self.assertEqual(rc, 1)
             self.assertIn('not a .DSK', err)
-
-
-# ---- tapes: build a .CDT the way the CPC firmware records files ----
-
-def tape_block(sync, data):
-    """A record: sync byte, 256-byte segments each with its CRC (high byte
-    first), then the &FF trailer."""
-    out = bytearray([sync])
-    for i in range(0, max(len(data), 1), 256):
-        seg = data[i:i + 256].ljust(256, b'\0')
-        out += seg + struct.pack('>H', cf.crc16(seg))
-    return bytes(out + b'\xff' * 4)
-
-
-def tape_header(name, block, last, ftype, length, load, first, total, entry):
-    h = bytearray(64)
-    h[:16] = name.encode().ljust(16, b'\0')
-    h[16], h[17], h[18] = block, 0xff if last else 0, ftype
-    struct.pack_into('<HHBHH', h, 19, length, load, 0xff if first else 0, total, entry)
-    return bytes(h)
-
-
-def tape_file(name, ftype, load, body, entry=0, turbo=True):
-    blocks = []
-    n = (len(body) + 2047) // 2048
-    for i in range(n):
-        part = body[i * 2048:(i + 1) * 2048]
-        h = tape_header(name, i + 1, i == n - 1, ftype, len(part), load + i * 2048, i == 0,
-                        len(body), entry)
-        for rec in (tape_block(0x2c, h), tape_block(0x16, part)):
-            if turbo:
-                blocks.append(b'\x11' + bytes(15) + len(rec).to_bytes(3, 'little') + rec)
-            else:
-                blocks.append(b'\x10' + struct.pack('<HH', 1000, len(rec)) + rec)
-    return b''.join(blocks)
-
-
-class Cdt(unittest.TestCase):
-    def test_tape(self):
-        prog = bytes((i * 3) & 0xff for i in range(5000))
-        text = b'10 REM tape\r\n'
-        cdt = (b'ZXTape!\x1a\x01\x14' + b'\x30\x04note' + b'\x20\xe8\x03'
-               + tape_file('My Game', 0, 0x170, prog)
-               + b'\x12' + bytes(4)
-               + tape_file('Loader code', 2, 0x8000, b'\xc9' * 300, 0x8000, turbo=False)
-               + tape_file('notes', 0x16, 0, text))
-        with tempfile.TemporaryDirectory() as d:
-            img = os.path.join(d, 'T.CDT')
-            wr(img, cdt)
-            rc, out, _ = run('list', img)
-            self.assertEqual(rc, 0, out)
-            self.assertIn('MYGAME.BAS', out)
-            self.assertIn('LOADERCO.BIN', out)
-            self.assertIn('NOTES', out)
-            self.assertIn('tape name "My Game"', out)
-            o = os.path.join(d, 'o')
-            rc, out, _ = run('extract', img, '-o', o)
-            self.assertEqual(rc, 0)
-            g = rd(os.path.join(o, 'MYGAME.BAS'))
-            self.assertTrue(cf.has_header(g))
-            self.assertEqual(g[128:], prog)
-            self.assertEqual(g[1:12], b'MYGAME  BAS')
-            self.assertEqual(struct.unpack_from('<H', g, 21)[0], 0x170)
-            b = rd(os.path.join(o, 'LOADERCO.BIN'))
-            self.assertEqual(b[18], 2)
-            self.assertEqual(struct.unpack_from('<H', b, 26)[0], 0x8000)
-            self.assertEqual(b[128:], b'\xc9' * 300)
-            self.assertEqual(rd(os.path.join(o, 'NOTES')), text)
-
-    def test_crc_error(self):
-        cdt = bytearray(b'ZXTape!\x1a\x01\x14' + tape_file('X', 2, 0x4000, b'abc' * 100, turbo=False))
-        # spoil a data byte of the data record (the 2nd block)
-        hdr_len = 5 + 1 + 258 + 4
-        cdt[10 + hdr_len + 5 + 10] ^= 0xff
-        with tempfile.TemporaryDirectory() as d:
-            img = os.path.join(d, 'E.CDT')
-            wr(img, cdt)
-            rc, out, _ = run('list', img)
-            self.assertIn('CRC error', out)
-
-    def test_crc(self):
-        # the firmware's CRC of 256 zero bytes
-        self.assertEqual(cf.crc16(bytes(256)), cf.crc16(bytes(256)))
-        self.assertNotEqual(cf.crc16(bytes(256)), cf.crc16(b'\1' + bytes(255)))
 
 
 if __name__ == '__main__':
