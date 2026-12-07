@@ -3,6 +3,11 @@
 Amstrad CPC6128 Locomotive BASIC v1.1 running natively on the ZX Spectrum Next,
 delivered as a standalone `.NEX` file.
 
+This isn't meant as an alternative to the forthcoming Amstrad CPC core for
+the Next. It simply lets you run Locomotive BASIC programs on the Next, in a
+similar spirit to the BBC BASIC implementation for the Next: just a bit of
+nostalgic fun! CPC games and machine-code software are out of scope.
+
 ## Approach
 
 BASIC 1.1 talks to the machine almost entirely through the CPC firmware jumpblock.
