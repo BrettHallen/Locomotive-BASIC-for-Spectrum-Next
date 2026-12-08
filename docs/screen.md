@@ -1,5 +1,8 @@
 # Screen design
 
+Created with Claude\
+Guided by Brett Hallen, Dec 2026
+
 ## The choice: mirror, not replace
 
 The brief suggested replacing the firmware's low-level screen (SCR) routines

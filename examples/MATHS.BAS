@@ -1,4 +1,6 @@
 10 ' MATHS.BAS - DEF FN, arrays, strings, RND and a TIME benchmark
+11 ' Created with Claude Opus 5.5
+12 ' Guided by Brett Hallen, Dec 2026
 20 MODE 2
 30 '
 40 ' --- DEF FN: functions of your own ---

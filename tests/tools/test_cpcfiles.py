@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Created with Claude Opus 5.5
+# Guided by Brett Hallen, Dec 2026
 """Tests for tools/cpcfiles.py (run: python3 tests/tools/test_cpcfiles.py).
 
 The disc images are made here (make_header, write_dsk), laid out as AMSDOS

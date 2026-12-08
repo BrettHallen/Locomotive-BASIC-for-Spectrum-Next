@@ -1,0 +1,7 @@
+
+ ZX Spectrum Next  Locomotive BASIC 1.1
+
+ ©1985 Locomotive Software Ltd.
+ Next port v0.1   28MHz   2048K
+
+Ready

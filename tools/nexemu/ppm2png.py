@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Created with Claude Opus 5.5
+# Guided by Brett Hallen, Dec 2026
 """Convert nexemu's PPM screenshots to PNG (needs Pillow)."""
 import sys
 from PIL import Image

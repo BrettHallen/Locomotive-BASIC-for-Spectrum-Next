@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Created with Claude Opus 5.5
+# Guided by Brett Hallen, Dec 2026
 """findtext.py dump.ram TEXT: exit 0 if TEXT is in CPC RAM (pages 32-47) of a
 nexemu memory dump, else print the closest REM line found and exit 1."""
 import sys

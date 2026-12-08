@@ -1,5 +1,8 @@
 # Locomotive BASIC for Spectrum Next
 
+Created with Claude\
+Guided by Brett Hallen, Dec 2026
+
 Amstrad CPC6128 Locomotive BASIC v1.1 running natively on the ZX Spectrum Next,
 delivered as a standalone `.NEX` file.
 
@@ -57,6 +60,11 @@ put it in variables; and CPC Plus colours: `|PALETTE,i,&GRB` (4096 colours
 for pens, border and sprite pens, shown in the Next's 512) and sprites:
 `|SPRDEF`, `|SPRLOAD`, `|SPRITE`, `|SPRCLEAR`, `|SPRHIT` (the Plus's 16 and
 112 more, on the Next's hardware sprites).
+
+At start-up a Next banner takes the place of the CPC6128's: the version of
+the port (v0.1), the CPU speed and the Next's memory, read from the machine.
+`|VER` prints it again with the firmware's credit. Its text and the version
+are in one file, [src/next/banner.asm](src/next/banner.asm).
 
 [docs/ADDENDUM.md](docs/ADDENDUM.md) is a manual addendum to use with the
 Amstrad CPC6128 User Instructions: what differs from a CPC6128 (keyboard,

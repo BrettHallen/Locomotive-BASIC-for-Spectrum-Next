@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Created with Claude Opus 5.5
+# Guided by Brett Hallen, Dec 2026
 """Check that Layer 2 shows what CPC screen memory holds.
 
 usage: l2check.py dump.ram build/locobasic.sym

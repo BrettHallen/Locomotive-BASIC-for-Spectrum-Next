@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Created with Claude Opus 5.5
+# Guided by Brett Hallen, Dec 2026
 """Render CPC screen memory from a nexemu dump as a PNG, the way a CPC would
 show it (for comparing with the Layer 2 screenshot).
 

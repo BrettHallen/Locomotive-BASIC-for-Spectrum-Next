@@ -1,4 +1,6 @@
 10 ' CPCMAN.BAS - a maze chase on the Next's CPC Plus commands
+11 ' Created with Claude Opus 5.5
+12 ' Guided by Brett Hallen, Dec 2026
 20 ' CPC-Man, a little chomping robot, collects the data bits on a
 30 ' circuit board while three bugs chase him. A capacitor (a big
 40 ' dot) charges him up for a while: the bugs turn blue, slow

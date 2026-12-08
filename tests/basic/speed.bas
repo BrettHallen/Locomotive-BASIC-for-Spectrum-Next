@@ -8,6 +8,9 @@
 ' tick there too.
 ' In a program setting the speed prints nothing ("Speed now" is for direct
 ' mode). A speed over 3, a negative one or two parameters: Improper argument.
+'
+' Created with Claude Opus 5.5
+' Guided by Brett Hallen, Dec 2026
 10 MEMORY &9EFF:POKE &9F00,0:e=0:CLS
 20 FOR sp=0 TO 3:|TURBO,sp:GOSUB 100:NEXT
 30 |TURBO,0:POKE &9F05,1:t=TIME:FOR i=1 TO 1000:x=i*2:NEXT:t=TIME-t:POKE &9F05,2

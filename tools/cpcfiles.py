@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Created with Claude Opus 5.5
+# Guided by Brett Hallen, Dec 2026
 """Take the BASIC programs (and text files) out of CPC .DSK disc images.
 
 A PC/Mac tool: Locomotive BASIC on the Next loads CPC files from the SD

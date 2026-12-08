@@ -2,6 +2,9 @@
 ' runbas.py --ay checks the AY register values (periods x 7/4 for the
 ' Next's 1.75MHz AY): see the Makefile.
 ' Scale on channel A: C D E F G A B C (CPC periods 478 ... 239)
+'
+' Created with Claude Opus 5.5
+' Guided by Brett Hallen, Dec 2026
 10 MEMORY &9EFF:POKE &9F00,0:e=0
 20 FOR i=1 TO 8:READ p:SOUND 1,p,8,12:NEXT
 30 DATA 478,426,379,358,319,284,253,239

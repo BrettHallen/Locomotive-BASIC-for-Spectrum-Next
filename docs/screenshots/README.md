@@ -1,5 +1,8 @@
 # Screenshots
 
+Created with Claude\
+Guided by Brett Hallen, Dec 2026
+
 `nexemu-*.png` come from the headless test harness in `tools/nexemu`
 (`make smoke`), not from a real emulator or real hardware. They show what the
 port draws into Layer 2 and the ULA border, at 640x512 (each Layer 2 line

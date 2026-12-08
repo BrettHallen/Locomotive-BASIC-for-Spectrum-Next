@@ -1,4 +1,8 @@
 /* Minimal Z80 core for the headless test harness.
+ *
+ * Created with Claude Opus 5.5
+ * Guided by Brett Hallen, Dec 2026
+ *
  * Documented behaviour and flags (X/Y flags approximated). Z80N: NEXTREG only.
  * Timing is approximate (good enough for interrupt pacing). */
 #include "z80.h"

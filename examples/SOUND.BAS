@@ -1,4 +1,6 @@
 10 ' SOUND.BAS - notes, envelopes, noise and chords
+11 ' Created with Claude Opus 5.5
+12 ' Guided by Brett Hallen, Dec 2026
 20 ' SOUND channel,period,duration,volume,ENV,ENT,noise
 30 '  channel: 1 = A, 2 = B, 4 = C (add 8, 16, 32 to wait for
 40 '    A, B, C: a rendezvous, so channels start together)

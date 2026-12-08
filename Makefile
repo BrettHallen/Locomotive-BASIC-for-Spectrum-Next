@@ -1,3 +1,6 @@
+# Created with Claude Opus 5.5
+# Guided by Brett Hallen, Dec 2026
+
 SJASMPLUS ?= $(shell command -v sjasmplus 2>/dev/null || echo $(HOME)/tools/sjasmplus/sjasmplus)
 BUILD     := build
 
@@ -114,6 +117,13 @@ basic-tests: all emu
 	$(RUNBAS) --pre '|SLOW' --expect "Speed now 7MHz" --out $(BUILD)/test-speedmsg tests/basic/speedmsg.bas
 	$(RUNBAS) --pre '|TURBO,0' --expect "Speed now 3.5MHz" --out $(BUILD)/test-speedmsg tests/basic/speedmsg.bas
 	$(RUNBAS) --pre '|TURBO,2:|TURBO' --expect "Speed is 14MHz" --out $(BUILD)/test-speedmsg tests/basic/speedmsg.bas
+	# the start-up banner (src/next/banner.asm; 2MB in nexemu) and |VER
+	$(BUILD)/nexemu $(BUILD)/locobasic.nex -f 200 -s 190:$(BUILD)/test-boot.ram 2>/dev/null
+	python3 tools/nexemu/screentext.py $(BUILD)/test-boot.ram $(BUILD)/locobasic.sym | head -7 | \
+		diff - tests/boot.txt && echo "boot banner: ok"
+	$(RUNBAS) --expect "Firmware ©1985 Amstrad plc" --out $(BUILD)/test-ver tests/basic/ver.bas
+	$(RUNBAS) --emu-arg=-m --emu-arg=1 --pre '|TURBO,1' --expect "Next port v0.1   7MHz   1024K" \
+		--out $(BUILD)/test-ver1m tests/basic/ver.bas
 	# |TIME, |DATE, |TIMES (NEXT ROM; nexemu -d sets the RTC, no -d: no clock)
 	mkdir -p $(BUILD)/clktest
 	$(RUNBAS) --emu-arg=-H --emu-arg=$(BUILD)/clktest --emu-arg=-d --emu-arg="2026-12-07 22:14:00" \

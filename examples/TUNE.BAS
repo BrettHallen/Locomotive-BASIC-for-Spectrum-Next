@@ -1,4 +1,6 @@
 10 ' TUNE.BAS - Ode to Joy (Beethoven) on two channels
+11 ' Created with Claude Opus 5.5
+12 ' Guided by Brett Hallen, Dec 2026
 20 ' The melody plays on channel A and the same an octave lower
 30 ' (twice the period) on channel C. Each SOUND to A waits for
 40 ' C (+32) and each to C waits for A (+8): a rendezvous, so

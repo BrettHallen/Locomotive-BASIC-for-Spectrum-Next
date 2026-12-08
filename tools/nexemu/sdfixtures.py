@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Created with Claude Opus 5.5
+# Guided by Brett Hallen, Dec 2026
 """Make the SD card folders the disc tests run on (nexemu -H folder).
 
 usage: sdfixtures.py folder          (emptied first)

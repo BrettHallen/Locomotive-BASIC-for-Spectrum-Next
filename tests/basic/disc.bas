@@ -3,6 +3,9 @@
 ' by another program), DSKFILE.BAS (an ASCII line padded with &1A to 128
 ' bytes, as extracted from a .DSK image) and a folder SUB, all in /LOCOBAS,
 ' and ROOT.TXT in the root.
+'
+' Created with Claude Opus 5.5
+' Guided by Brett Hallen, Dec 2026
 10 MEMORY &8FFF:POKE &9F00,0:e=0:n=0:ON ERROR GOTO 900
 20 MODE 1:PRINT "SD test"
 ' the DOS starts in /LOCOBAS: ROOT.TXT is not here but one folder up

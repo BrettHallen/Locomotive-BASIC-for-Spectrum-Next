@@ -1,4 +1,6 @@
 10 ' GRAPHICS.BAS - PLOT, DRAW, circles, FILL, ORIGIN, XOR and TAG
+11 ' Created with Claude Opus 5.5
+12 ' Guided by Brett Hallen, Dec 2026
 20 ' The graphics screen is 640 x 400 points in every mode, with
 30 ' (0,0) at the bottom left. PLOT x,y,pen sets a point; DRAW
 40 ' x,y,pen draws a line from the graphics cursor to x,y.

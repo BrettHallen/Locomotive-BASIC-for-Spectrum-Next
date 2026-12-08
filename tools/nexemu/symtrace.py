@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Created with Claude Opus 5.5
+# Guided by Brett Hallen, Dec 2026
 """Annotate nexemu -I trace lines with the nearest symbol from build/locobasic.sym."""
 import sys, re, bisect
 syms = {}

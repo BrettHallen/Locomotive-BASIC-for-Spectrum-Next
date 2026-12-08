@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
+# Created with Claude Opus 5.5
+# Guided by Brett Hallen, Dec 2026
 """Markdown (as docs/ADDENDUM.md uses it) -> plain text for the SD card.
 
 usage: md2txt.py IN.md > OUT.TXT     (make sd adds the CR LF line ends)
 
 Handles what the addendum uses: # / ## / ### headings, paragraphs, '- '
 lists, 4-space code blocks (kept as they are), tables (set out in columns),
-`code` and **bold** / *italic* marks (dropped), \\| (a plain |). Lines are
-wrapped at 78 columns.
+`code` and **bold** / *italic* marks (dropped), \\| (a plain |), and © (as
+(c), so the file is plain ASCII), a \\ ending a line (a line break). Lines
+are wrapped at 78 columns.
 """
 import re
 import sys
@@ -95,6 +98,9 @@ def main():
                     break
                 para.append(src[i].strip())
                 i += 1
+                if para[-1].endswith('\\'):   # a hard line break
+                    para[-1] = para[-1][:-1]
+                    break
             text = inline(' '.join(para))
             m = re.match(r'^(- |\d\. )', text)
             if m:
@@ -105,6 +111,7 @@ def main():
                 out += textwrap.wrap(text, WIDTH, break_on_hyphens=False)
     text = '\n'.join(out)
     text = re.sub(r'\n{3,}', '\n\n', text).strip() + '\n'
+    text = text.replace('\u00a9', '(c)')   # plain ASCII for the Next
     sys.stdout.write(text)
 
 

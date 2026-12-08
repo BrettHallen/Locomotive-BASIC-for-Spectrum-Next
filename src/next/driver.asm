@@ -1,6 +1,9 @@
 ;;=============================================================================
 ;; NEXT DRIVER PAGE
 ;;
+;; Created with Claude Opus 5.5
+;; Guided by Brett Hallen, Dec 2026
+;;
 ;; Assembled for $2000-$3FFF and stored in page NX_PG_DRV. The firmware maps it
 ;; into slot 1 (in place of the upper half of the lower ROM) through nx_drv,
 ;; which also disables interrupts for the duration of the call.

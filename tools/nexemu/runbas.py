@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Created with Claude Opus 5.5
+# Guided by Brett Hallen, Dec 2026
 """Type a BASIC test program into nexemu, run it and check the result.
 
 usage: runbas.py [options] prog.bas

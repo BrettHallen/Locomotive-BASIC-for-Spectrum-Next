@@ -1,4 +1,6 @@
 10 ' KEYS.BAS - INKEY$, INKEY, KEY DEF, function keys and JOY
+11 ' Created with Claude Opus 5.5
+12 ' Guided by Brett Hallen, Dec 2026
 20 ' On the Next: hold INV VIDEO and press 0-9 for the CPC
 30 ' function keys f0-f9. GRAPH is CTRL, EXTEND is TAB.
 40 MODE 1

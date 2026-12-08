@@ -1,6 +1,9 @@
 ;;=============================================================================
 ;; SD CARD DOS: the AMSDOS replacement (upper ROM 7)
 ;;
+;; Created with Claude Opus 5.5
+;; Guided by Brett Hallen, Dec 2026
+;;
 ;; Assembled for $C000-$FFFF and stored in pages NX_PG_DOS, NX_PG_DOS+1. The RAM
 ;; shim maps these pages into slots 6/7 when the firmware selects upper ROM 7,
 ;; so to the firmware this is a background ROM in the place of AMSDOS on a

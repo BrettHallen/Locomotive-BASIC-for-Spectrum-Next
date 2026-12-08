@@ -1,5 +1,8 @@
 # Keyboard
 
+Created with Claude\
+Guided by Brett Hallen, Dec 2026
+
 The CPC firmware scans a 10x8 key matrix, 50 times a second, through the PPI
 and the AY. On the Next, `scan_keyboard` jumps to `DRV_KBD_SCAN` instead.
 That routine builds the same 10-byte matrix from the Next keyboard and hands

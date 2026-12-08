@@ -1,6 +1,9 @@
 LOCOMOTIVE BASIC FOR THE ZX SPECTRUM NEXT
 =========================================
 
+Created with Claude Opus 5.5
+Guided by Brett Hallen, Dec 2026
+
 Amstrad CPC 6128 Locomotive BASIC 1.1 and its firmware, running
 natively on the Next. Programs see a CPC 6128: the same BASIC,
 screen modes, colours, sound and keyboard, with files kept on
@@ -22,7 +25,11 @@ STARTING
    have /LOCOBAS/LOCOBASIC.NEX.
 2. In the NextZXOS Browser, open LOCOBAS and choose
    LOCOBASIC.NEX.
-3. The CPC start-up message and "Ready" appear. Type BASIC.
+3. The start-up banner and "Ready" appear. Type BASIC.
+
+The banner's last line gives the version, the CPU speed and
+the Next's memory: "Next port v0.1   28MHz   1024K". |VER
+shows the banner again.
 
 The SD card's current folder is /LOCOBAS. If the folder is
 somewhere else, it is the folder the .NEX was started from.

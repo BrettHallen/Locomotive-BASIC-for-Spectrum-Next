@@ -1,5 +1,8 @@
 # SD card files (the AMSDOS replacement)
 
+Created with Claude\
+Guided by Brett Hallen, Dec 2026
+
 On a 6128, AMSDOS (upper ROM 7) takes over the cassette jumpblock so that
 `LOAD`, `SAVE`, `CAT`, `OPENIN` and so on use the disc. Here the same job is
 done by `src/next/sddos.asm`, also upper ROM 7, using files on the Next's SD

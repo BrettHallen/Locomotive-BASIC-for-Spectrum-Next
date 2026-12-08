@@ -1,4 +1,6 @@
 10 ' EVENTS.BAS - EVERY, AFTER, REMAIN, ON BREAK GOSUB, ON SQ
+11 ' Created with Claude Opus 5.5
+12 ' Guided by Brett Hallen, Dec 2026
 20 ' BASIC has four timers, 0 to 3 (3 has the highest priority).
 30 ' EVERY t,n GOSUB l calls line l every t/50 s on timer n;
 40 ' AFTER t,n GOSUB l calls it once. The subroutines run between

@@ -1,4 +1,6 @@
 10 ' MENU.BAS - pick an example and CHAIN it
+11 ' Created with Claude Opus 5.5
+12 ' Guided by Brett Hallen, Dec 2026
 20 ' CHAIN "name" loads and runs a program but keeps the
 30 ' variables: menu=1 tells the example to come back here.
 40 ' CLEAR first, so arrays an example made are gone.

@@ -1,6 +1,9 @@
 ;;=============================================================================
 ;; NEXT ROM: commands for the Next's own hardware (upper ROM 6)
 ;;
+;; Created with Claude Opus 5.5
+;; Guided by Brett Hallen, Dec 2026
+;;
 ;; Assembled for $C000-$FFFF and stored in pages NX_PG_NEXT, NX_PG_NEXT+1. The
 ;; RAM shim maps them into slots 6/7 when the firmware selects upper ROM 6, so
 ;; to the firmware this is a background ROM like any CPC expansion ROM:
@@ -26,6 +29,7 @@
 ;;                     the picture's top-left; mag as the Plus (0 hides)
 ;;   |SPRCLEAR         hide them all
 ;;   |SPRHIT,a,b,@r%   r% = -1 if sprites a and b overlap, else 0
+;;   |VER              the start-up banner again, with the firmware's credit
 ;;
 ;; Everything a CPC program can do still works the same: these are new
 ;; commands, with names no CPC ROM of note uses, and nothing changes until a
@@ -38,6 +42,8 @@
 ;;=============================================================================
 
 J_KL_LOG_EXT    EQU $bcd1           ; (J_TXT_OUTPUT: sddos.asm)
+J_TXT_SET_CURSOR EQU $bb75          ; H = column, L = row (from 1)
+J_TXT_GET_CURSOR EQU $bb78
 
         ORG $c000
 ;; ---- background ROM header ----
@@ -57,6 +63,7 @@ J_KL_LOG_EXT    EQU $bcd1           ; (J_TXT_OUTPUT: sddos.asm)
         jp      cmd_sprite
         jp      cmd_sprclear
         jp      cmd_sprhit
+        jp      cmd_ver
 
 next_names:
         defb "NEX", 'T'+$80       ; the ROM's name (the init entry)
@@ -73,6 +80,7 @@ next_names:
         defb "SPRIT", 'E'+$80
         defb "SPRCLEA", 'R'+$80
         defb "SPRHI", 'T'+$80
+        defb "VE", 'R'+$80
         defb 0
 
 ;; BASIC 1.1's 'Improper argument' (error 5): LD A,5 then raise_error, which
@@ -107,6 +115,7 @@ _next_init_2:
         ld      bc,NX_ROM_NEXT    ; B = 0: a ROM's table; C = its number
         ex      de,hl
         call    J_KL_LOG_EXT
+        call    next_banner       ; the first time: the start-up banner
 _next_init_3:
         call    spr_reset
         pop     hl
@@ -505,6 +514,8 @@ clk_secs2:      defb 0
 clk_end:
 clk_buf:        defs 32
 
+        include "banner.asm"
+
 msg_now:        defb "Speed now", ' '+$80
 msg_is:         defb "Speed is", ' '+$80
 msg_mhz:        defb "3.5MHz",13,10+$80
@@ -514,6 +525,286 @@ msg_mhz:        defb "3.5MHz",13,10+$80
 
 next_end:
         ASSERT next_end <= $10000
+
+;;=============================================================================
+;; The start-up banner and |VER. The text is in banner.asm. At start-up the
+;; firmware prints nothing (its Amstrad banner is left out under NEXT) and
+;; BASIC's " BASIC 1.1" is cut to nothing in the Next's copy of BASIC
+;; (main.asm), so KL ROM WALK's call of next_init, which comes before BASIC's
+;; sign-on and its Ready, prints this banner on the cleared MODE 1 screen.
+BNR_VER         EQU $fc
+BNR_VERSION     EQU $fd
+BNR_SPEED       EQU $fe
+BNR_RAM         EQU $ff
+
+cmd_ver:
+        or      a
+        jp      nz,next_improper
+        ld      c,1
+        jr      ver_print
+next_banner:
+        call    ram_probe
+        ld      hl,$0102          ; column 1, line 2: where the CPC's starts
+        call    J_TXT_SET_CURSOR
+        ld      c,0
+ver_print:                        ; C = 1: |VER, with BNR_VER's lines
+        ld      hl,banner_text
+_ver_print_line:                  ; each line goes into ver_buf, then out
+        ld      de,ver_buf
+_ver_print_1:
+        ld      a,(hl)
+        inc     hl
+        or      a
+        jp      z,ver_flush       ; the end
+        cp      13
+        jr      z,_ver_print_1    ; (ver_flush's new line is CR LF)
+        cp      10
+        jr      z,_ver_print_lf
+        cp      BNR_VER
+        jr      z,_ver_print_ver
+        cp      BNR_VERSION
+        jr      z,_ver_print_version
+        cp      BNR_SPEED
+        jr      z,_ver_print_speed
+        cp      BNR_RAM
+        jr      z,_ver_print_ram
+        call    _ver_print_put
+        jr      _ver_print_1
+_ver_print_lf:
+        call    ver_flush
+        ld      a,13
+        call    J_TXT_OUTPUT
+        ld      a,10
+        call    J_TXT_OUTPUT
+        jr      _ver_print_line
+_ver_print_ver:
+        ld      a,c
+        or      a
+        jr      nz,_ver_print_1
+_ver_print_skip:                  ; not |VER: skip the line
+        ld      a,(hl)
+        inc     hl
+        cp      10
+        jr      nz,_ver_print_skip
+        jr      _ver_print_1
+_ver_print_version:
+        push    hl
+        ld      hl,banner_version
+        jr      _ver_print_text
+_ver_print_ram:
+        push    hl
+        ld      hl,msg_1024
+        ld      a,(ram_2m)
+        or      a
+        jr      z,_ver_print_text
+        ld      hl,msg_2048
+        jr      _ver_print_text
+_ver_print_speed:                 ; the name of the speed now (bits 5-4)
+        push    hl
+        ld      a,NR_TURBO
+        call    nr_read
+        rrca
+        rrca
+        rrca
+        rrca
+        and     3
+        ld      hl,msg_mhz
+        jr      z,_ver_print_text
+_ver_print_speed_1:
+        inc     hl                ; skip a name (to the byte after its end)
+        bit     7,(hl)
+        jr      z,_ver_print_speed_1
+        inc     hl
+        dec     a
+        jr      nz,_ver_print_speed_1
+_ver_print_text:                  ; HL's text, to a byte under 32, into the line
+        ld      a,(hl)
+        inc     hl
+        cp      ' '
+        call    nc,_ver_print_put
+        jr      nc,_ver_print_text
+        pop     hl
+        jr      _ver_print_1
+_ver_print_put:                   ; A into the line (64 characters at most)
+        push    af
+        ld      a,e
+        cp      low (ver_buf+64)
+        jr      z,_ver_print_put_1
+        pop     af
+        ld      (de),a
+        inc     de
+        or      a                 ; (no carry)
+        ret
+_ver_print_put_1:
+        pop     af
+        or      a
+        ret
+
+;; Print the line in ver_buf (to DE), a word at a time: a word that would not
+;; fit before the window's last column starts a new line (so MODE 0's 20
+;; columns break the banner between words). HL, C kept.
+ver_flush:
+        push    hl
+        push    bc
+        xor     a
+        ld      (de),a
+        call    J_TXT_GET_WINDOW  ; H = left, D = right column
+        ld      a,d
+        sub     h
+        ld      (ver_w),a         ; the columns a line uses: width - 1
+        ld      hl,ver_buf
+_ver_flush_1:                     ; B = a word's length with its spaces before
+        ld      a,(hl)
+        or      a
+        jr      z,_ver_flush_end
+        ld      d,h
+        ld      e,l
+        ld      b,0
+_ver_flush_sp:
+        ld      a,(hl)
+        cp      ' '
+        jr      nz,_ver_flush_word
+        inc     b
+        inc     hl
+        jr      _ver_flush_sp
+_ver_flush_word:
+        ld      a,(hl)
+        or      a
+        jr      z,_ver_flush_fit
+        cp      ' '
+        jr      z,_ver_flush_fit
+        inc     b
+        inc     hl
+        jr      _ver_flush_word
+_ver_flush_fit:
+        push    hl
+        push    de
+        call    J_TXT_GET_CURSOR  ; H = column, from 1
+        pop     de
+        ld      a,h
+        dec     a                 ; the columns used
+        jr      z,_ver_flush_out  ; at the start of a line: it goes here
+        add     a,b
+        ld      hl,ver_w
+        cp      (hl)
+        jr      c,_ver_flush_out
+        jr      z,_ver_flush_out
+        ld      a,13              ; a new line, without the spaces
+        call    J_TXT_OUTPUT
+        ld      a,10
+        call    J_TXT_OUTPUT
+_ver_flush_skip:
+        ld      a,(de)
+        cp      ' '
+        jr      nz,_ver_flush_out
+        inc     de
+        jr      _ver_flush_skip
+_ver_flush_out:
+        pop     hl                ; the word's end
+_ver_flush_2:
+        ld      a,e
+        cp      l
+        jr      nz,_ver_flush_3
+        ld      a,d
+        cp      h
+        jr      z,_ver_flush_1
+_ver_flush_3:
+        ld      a,(de)
+        call    J_TXT_OUTPUT
+        inc     de
+        jr      _ver_flush_2
+_ver_flush_end:
+        pop     bc
+        pop     hl
+        ret
+
+;; A = NEXTREG; returns its value in A (BC, DE, HL kept). With interrupts
+;; off: the interrupt selects registers too.
+nr_read:
+        push    bc
+        ld      c,a
+        ld      a,i               ; P/V = interrupts on
+        push    af
+        di
+        ld      a,c
+        call    nr_get
+        ld      c,a
+        pop     af
+        jp      po,_nr_read_1
+        ei
+_nr_read_1:
+        ld      a,c
+        pop     bc
+        ret
+nr_get:                           ; the same, interrupts already off; uses BC
+        ld      bc,PORT_NR_SEL
+        out     (c),a
+        inc     b
+        in      a,(c)
+        ret
+
+;; How much memory the Next has: 1MB (768K for programs, pages 0-95) or 2MB
+;; (pages 0-223). No register says, so page 223 is tried: on a 2MB Next it
+;; keeps what is written to it, and page 95 (where a 1MB Next could wrap to)
+;; does not change. Both pages are put back as they were.
+ram_probe:
+        ld      a,i
+        push    af
+        di
+        ld      a,NR_MMU0+2
+        call    nr_get
+        ld      d,a               ; D, E = the pages in slots 2, 3
+        ld      a,NR_MMU0+3
+        call    nr_get
+        ld      e,a
+        push    de
+        nextreg NR_MMU0+2,95
+        nextreg NR_MMU0+3,223
+        ld      hl,$4000          ; page 95
+        ld      de,$6000          ; page 223
+        ld      b,(hl)
+        ld      a,(de)
+        ld      c,a
+        ld      (hl),0
+        ld      a,$a5
+        call    _ram_probe_try
+        ld      a,$5a
+        call    nc,_ram_probe_try
+        ld      a,0
+        jr      c,_ram_probe_1
+        inc     a                 ; 2MB
+_ram_probe_1:
+        ld      (ram_2m),a
+        ld      a,c
+        ld      (de),a
+        ld      (hl),b
+        pop     de
+        ld      a,d
+        nextreg NR_MMU0+2,a
+        ld      a,e
+        nextreg NR_MMU0+3,a
+        pop     af
+        ret     po
+        ei
+        ret
+_ram_probe_try:                   ; carry if page 223 is not there
+        ld      (de),a
+        ex      de,hl
+        cp      (hl)
+        ex      de,hl
+        scf
+        ret     nz
+        ld      a,(hl)
+        or      a                 ; (clears carry)
+        ret     z
+        scf
+        ret
+
+msg_1024:       defb "1024",0
+msg_2048:       defb "2048",0
+ram_2m:         defb 0
+ver_w:          defb 0
+ver_buf:        defs 65
 
 ;;=============================================================================
 ;; |PALETTE,i,&GRB[,&GRB2]: colour i = &0GRB (the Plus ASIC's 12 bits; the

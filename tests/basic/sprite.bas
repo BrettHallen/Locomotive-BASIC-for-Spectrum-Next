@@ -5,6 +5,9 @@
 ' must leave sprites alone. |SPRLOAD reads a file this program saves (SD
 ' card: nexemu -H). A missing file is reported by the DOS (not an error).
 ' Wrong parameters: Improper argument (8 of them).
+'
+' Created with Claude Opus 5.5
+' Guided by Brett Hallen, Dec 2026
 10 MEMORY &8FFF:POKE &9F00,0:e=0:MODE 0
 20 FOR i=0 TO 255:POKE &9000+i,i MOD 16:POKE &9100+i,255:POKE &9200+i,(i\16) MOD 16:NEXT
 30 |SPRITE,10,0,0:|SPRCLEAR:r%=1:|SPRHIT,10,10,@r%:IF r%<>0 THEN e=e+1:POKE &9F01+e,1

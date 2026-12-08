@@ -1,5 +1,8 @@
 # Locomotive BASIC for the ZX Spectrum Next: Addendum
 
+Created with Claude\
+Guided by Brett Hallen, Dec 2026
+
 To use with the Amstrad CPC6128 User Instructions. The CPC manual describes
 the BASIC, and everything in it works the same here unless this addendum
 says otherwise. This addendum covers what is different on the Next: the
@@ -26,7 +29,19 @@ hardware directly, so they will not work.
    have `/LOCOBAS/LOCOBASIC.NEX`. The folder also holds `README.TXT`, this
    addendum as `ADDENDUM.TXT`, and the `EXAMPLES` folder.
 2. In the NextZXOS Browser, open `LOCOBAS` and choose `LOCOBASIC.NEX`.
-3. The CPC start-up message and `Ready` appear. Type BASIC as on a CPC.
+3. The start-up banner and `Ready` appear. Type BASIC as on a CPC.
+
+The banner takes the place of the CPC6128's:
+
+     ZX Spectrum Next  Locomotive BASIC 1.1
+
+     ©1985 Locomotive Software Ltd.
+     Next port v0.1   28MHz   1024K
+
+    Ready
+
+The last line gives the version of this port, the CPU speed and the Next's
+memory (1024K or 2048K). |VER (section 4) shows it again.
 
 To leave, reset the Next. There is no way back to NextZXOS without a reset.
 
@@ -507,6 +522,24 @@ A CPC reset (`CALL 0`) goes back to 28MHz. TIME, `EVERY`, `AFTER`,
 program runs faster or slower.
 
 Associated keywords: |FAST, |SLOW
+
+### |VER
+
+    |VER
+
+    |VER
+     ZX Spectrum Next  Locomotive BASIC 1.1
+
+     ©1985 Locomotive Software Ltd.
+     Firmware ©1985 Amstrad plc
+     Next port v0.1   28MHz   1024K
+
+Prints the start-up banner again, with the credit for the CPC firmware: the
+version of this port, the CPU speed now and the Next's memory (1024K or
+2048K). Use it to check which version is on the SD card. In MODE 0 the lines
+break between words. Any parameter: Improper argument.
+
+Associated keywords: |TURBO
 
 ## Appendix A: sprite data
 

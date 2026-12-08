@@ -190,6 +190,9 @@ _mc_start_program_1:              ;{{Addr=$061f Code Calls/jump count: 2 Data us
 ;;======================================================================
 ;; display boot message
 display_boot_message:             ;{{Addr=$0677 Code Calls/jump count: 0 Data use count: 1}}
+        IFDEF NEXT
+        ret                       ; the NEXT ROM prints the Next's banner (src/next/banner.asm)
+        ENDIF
         ld      hl,$0202          ;{{0677:210202}} ##LIT##;WARNING: Code area used as literal
         call    TXT_SET_CURSOR    ;{{067a:cd7011}}  TXT SET CURSOR
 

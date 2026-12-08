@@ -1,4 +1,7 @@
 /* Minimal Z80 core (plus the Z80N NEXTREG opcodes) for the headless test harness. */
+/* Created with Claude Opus 5.5
+ * Guided by Brett Hallen, Dec 2026
+ */
 #ifndef Z80_H
 #define Z80_H
 #include <stdint.h>

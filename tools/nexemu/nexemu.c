@@ -1,5 +1,8 @@
 /* nexemu - tiny headless ZX Spectrum Next model for testing locobasic.nex
  *
+ * Created with Claude Opus 5.5
+ * Guided by Brett Hallen, Dec 2026
+ *
  * Only what this project uses: Z80 + NEXTREG, MMU slots, Layer 2 640x256x4
  * (palette, Y scroll, clip, write-paging for 0-16K), line/ULA interrupts,
  * 8x5 keyboard, AY register writes, copper (WAIT on lines, MOVE), hardware
@@ -16,6 +19,8 @@
  *   -s F:file.ppm   save a screenshot after frame F (file.ram: memory dump)
  *   -Z              stop with exit status 2 if the program crashes
  *   -R              with -Z: code running in CPC RAM is not a crash
+ *   -m 1            a 1MB Next: pages 96-223 are not there (read $FF);
+ *                   the default is 2MB, pages 0-223
  *   -A file         log AY writes: 'frame register value' ('frame sel v' for
  *                   chip selects)
  *   -q A,V[,F]      quit F frames (default 10) after physical RAM byte A
@@ -89,10 +94,11 @@ typedef struct {
     uint64_t frame;
 } M;
 
+static int npages = PAGES;   /* -m 1: a 1MB Next, pages 0-95 (others read $FF) */
 static uint8_t mrd(void *c, uint16_t a) {
     M *m = c;
     uint8_t pg = m->nr[0x50 + (a >> 13)];
-    if (pg >= PAGES) return 0xff;
+    if (pg >= npages) return 0xff;
     return m->ram[pg * 8192 + (a & 0x1fff)];
 }
 static int watch = -1;
@@ -111,7 +117,7 @@ static void mwr(void *c, uint16_t a, uint8_t v) {
         return;
     }
     uint8_t pg = m->nr[0x50 + (a >> 13)];
-    if (pg >= PAGES) return;
+    if (pg >= npages) return;
     if (pwatch >= 0 && pg * 8192 + (a & 0x1fff) == pwatch)
         fprintf(stderr, "P %d:%04x=%02x at %04x pc=%04x[%d] sp=%04x f=%llu line=%d drv[1f..2b]=%02x%02x %02x %02x %02x %02x %02x %02x %02x%02x stk=%02x%02x %02x%02x %02x%02x %02x%02x %02x%02x %02x%02x %02x%02x %02x%02x\n", pg, a & 0x1fff, v, a, m->cpu.pc, m->nr[0x50 + (m->cpu.pc >> 13)], m->cpu.sp, (unsigned long long)m->frame, m->line, m->ram[52*8192+0x20], m->ram[52*8192+0x1f], m->ram[52*8192+0x21], m->ram[52*8192+0x22], m->ram[52*8192+0x23], m->ram[52*8192+0x24], m->ram[52*8192+0x25], m->ram[52*8192+0x27], m->ram[52*8192+0x29], m->ram[52*8192+0x28], mrd(m, m->cpu.sp+1), mrd(m, m->cpu.sp), mrd(m, m->cpu.sp+3), mrd(m, m->cpu.sp+2), mrd(m, m->cpu.sp+5), mrd(m, m->cpu.sp+4), mrd(m, m->cpu.sp+7), mrd(m, m->cpu.sp+6), mrd(m, m->cpu.sp+9), mrd(m, m->cpu.sp+8), mrd(m, m->cpu.sp+11), mrd(m, m->cpu.sp+10), mrd(m, m->cpu.sp+13), mrd(m, m->cpu.sp+12), mrd(m, m->cpu.sp+15), mrd(m, m->cpu.sp+14));
     m->ram[pg * 8192 + (a & 0x1fff)] = v;
@@ -120,7 +126,7 @@ static void nrw(void *c, uint8_t r, uint8_t v) {
     M *m = c;
     /* esxDOS calls map bank 5 (pages 10/11) into slots 2/3 and bank 0 into 6/7 */
     int esxmap = ((r == 0x52 || r == 0x53) && (v == 10 || v == 11)) || ((r == 0x56 || r == 0x57) && v < 2);
-    if (r >= 0x50 && r <= 0x57 && m->frame > 10 && (v < 16 || v >= 64) && !esxmap) fprintf(stderr, "MMU%d=%d pc=%04x[%d] sp=%04x f=%llu line=%d\n", r - 0x50, v, m->cpu.pc, m->nr[0x50 + (m->cpu.pc >> 13)], m->cpu.sp, (unsigned long long)m->frame, m->line), mmu_bad = 1;
+    if (r >= 0x50 && r <= 0x57 && m->frame > 10 && (v < 16 || v >= 64) && v != 95 && v != 223 && !esxmap) fprintf(stderr, "MMU%d=%d pc=%04x[%d] sp=%04x f=%llu line=%d\n", r - 0x50, v, m->cpu.pc, m->nr[0x50 + (m->cpu.pc >> 13)], m->cpu.sp, (unsigned long long)m->frame, m->line), mmu_bad = 1;
     switch (r) {
     case 0x18: m->clip[m->clip_idx & 3] = v; m->clip_idx = (m->clip_idx + 1) & 3; break;
     case 0x19: m->sclip[m->sclip_idx & 3] = v; m->sclip_idx = (m->sclip_idx + 1) & 3; break;
@@ -576,6 +582,7 @@ int main(int argc, char **argv) {
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "-f")) frames = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-T")) trace = 1;
+        else if (!strcmp(argv[i], "-m")) npages = atoi(argv[++i]) == 1 ? 96 : PAGES;   /* -m 1: 1MB Next */
         else if (!strcmp(argv[i], "-H")) esx_root = argv[++i];
         else if (!strcmp(argv[i], "-d")) {   /* RTC: "YYYY-MM-DD hh:mm:ss" at frame 0 */
             struct tm tm = {0};

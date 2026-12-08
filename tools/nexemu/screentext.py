@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Created with Claude Opus 5.5
+# Guided by Brett Hallen, Dec 2026
 """Read the text on the CPC screen of a nexemu memory dump, by matching each
 character cell against the firmware font (pen 0 = paper, any other = ink).
 
@@ -19,6 +21,7 @@ def screen_lines(ram, syms):
     src = (NX_PG_RAM + 2 * (3 if base == 0xc0 else 1)) * PAGE
     font = ram[NX_PG_FW * PAGE + 0x3800:NX_PG_FW * PAGE + 0x4000]
     glyphs = {bytes(font[i * 8:i * 8 + 8]): chr(i) for i in range(32, 127)}
+    glyphs[bytes(font[164 * 8:164 * 8 + 8])] = "\u00a9"   # CPC 164: the copyright sign
     bpc = {0: 4, 1: 2, 2: 1}[mode]           # bytes per character
     cols = 80 // bpc
     out = []

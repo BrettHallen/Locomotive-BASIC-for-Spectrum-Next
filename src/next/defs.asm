@@ -1,4 +1,8 @@
 ;; Locomotive BASIC for Spectrum Next - shared constants
+;;
+;; Created with Claude Opus 5.5
+;; Guided by Brett Hallen, Dec 2026
+;;
 ;; See docs/memory-map.md for the full layout.
 
 ;; ---- Next 8K page numbers ------------------------------------------------

@@ -5,6 +5,9 @@
 ' |PALETTE gives pen 6 back to INK. Sprite pens 2 and 15 keep their
 ' start-up colours. A colour number over 31, a colour over &FFF or the
 ' wrong number of parameters: Improper argument (5 of them).
+'
+' Created with Claude Opus 5.5
+' Guided by Brett Hallen, Dec 2026
 10 MEMORY &9EFF:POKE &9F00,0:e=0:MODE 0
 20 |PALETTE,1,&F00:|PALETTE,2,&F0:|PALETTE,3,&F:|PALETTE,5,&123
 30 INK 7,2,6:|PALETTE,7,&F0:|PALETTE,16,&888:|PALETTE,17,&FFF

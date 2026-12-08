@@ -1,4 +1,6 @@
 10 ' SPRITES.BAS - CPC Plus colours and hardware sprites
+11 ' Created with Claude Opus 5.5
+12 ' Guided by Brett Hallen, Dec 2026
 20 ' These | commands are the Next's own (the NEXT ROM): they do
 30 ' what a CPC Plus's ASIC does, on the Next's hardware.
 40 ' Each part waits for a key, or a few seconds, then goes on.

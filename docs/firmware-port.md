@@ -1,5 +1,8 @@
 # Firmware port notes
 
+Created with Claude\
+Guided by Brett Hallen, Dec 2026
+
 ## 2a. Source import (RASM to sjasmplus)
 
 `src/firmware/` is a copy of the modular sources from
@@ -76,7 +79,11 @@ bytes, so `INK` and `BORDER` picked the wrong colours. A scan of every
   useful. Trapping that would need port emulation, which is out of scope for
   this step.
 - The machine name comes from fixed link settings, as a UK 6128 (Amstrad,
-  50Hz).
+  50Hz). It is not shown: under `NEXT` `display_boot_message` returns at
+  once, and BASIC's ` BASIC 1.1` sign-on is cut to nothing in the .NEX's
+  copy of BASIC (`src/main.asm`, after `ASSERT`s on the ROM's bytes; the
+  ROM file is not changed). The NEXT ROM prints the Next's banner instead
+  (see [next-rom.md](next-rom.md#the-start-up-banner-and-ver)).
 
 ### 2b. Interrupts
 
@@ -300,6 +307,7 @@ Options:
 | `-A file` | log AY register writes (`frame register value`, `frame sel v` for chip selects) |
 | `-H dir` | SD card: esxDOS file calls (`RST $08` with ROM 3 in slots 0/1 and DivMMC automap on) work on the files in host folder dir; opens, renames, deletes and errors are logged to stderr (`ESX ...`). Without `-H` every call fails (no device) |
 | `-d "YYYY-MM-DD hh:mm:ss"` | with `-H`: a real-time clock for `M_GETDATE`, showing that time at frame 0 and running on at 50 frames a second. Without it `M_GETDATE` says there is no clock (carry set, BC = DE = 0) |
+| `-m 1` | a 1MB Next: pages 96-223 are not there (they read &FF, writes are lost). The default is a 2MB Next, pages 0-223 |
 | `-L T` / `-p T` / `-48` | T-states per line / interrupt pulse length / 48K display timing |
 | `-X addr` | watch writes to a physical RAM address (page*8192+offset) |
 | `-B addr` | print registers whenever PC reaches addr (from the `-E` frame) |

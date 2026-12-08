@@ -1,4 +1,6 @@
 10 ' TEXT.BAS - screen modes, pens and inks, windows and LOCATE
+11 ' Created with Claude Opus 5.5
+12 ' Guided by Brett Hallen, Dec 2026
 20 ' Each part waits for a key, or a few seconds, then goes on.
 30 '
 40 ' --- the three screen modes ---

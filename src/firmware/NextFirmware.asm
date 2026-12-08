@@ -1,6 +1,9 @@
 ;;=============================================================================
 ;; NEXT HARDWARE LAYER (lower ROM part)
 ;;
+;; Created with Claude Opus 5.5
+;; Guided by Brett Hallen, Dec 2026
+;;
 ;; Only assembled with NEXT defined. Lives in the first 8K of the firmware so it
 ;; stays visible while the driver page is mapped into slot 1 ($2000-$3FFF).
 ;;

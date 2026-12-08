@@ -1,5 +1,8 @@
 ;; Locomotive BASIC for Spectrum Next - NEX build
 ;;
+;; Created with Claude Opus 5.5
+;; Guided by Brett Hallen, Dec 2026
+;;
 ;; Next memory (8K pages):
 ;;   32-47  CPC RAM, 6128 banks 0-7       48-49  firmware (lower ROM, ported)
 ;;   50-51  BASIC 1.1 (user's ROM image)  52     Next driver page
@@ -38,6 +41,13 @@ fw_end:
         ;; The NEXT ROM tells direct mode from a program by BASIC's current
         ;; line address: 'get current line address' is LD HL,(&AE1D) here.
         ASSERT {b $deb1} == $2a && {$deb2} == NX_BASIC_CURLINE
+        ;; BASIC's sign-on " BASIC 1.1",10,10 is cut to nothing: the NEXT
+        ;; ROM prints the Next's banner instead (src/next/banner.asm). Its
+        ;; text must be BASIC 1.1's, at the address 'ld hl,...' at &C016 gives.
+        ASSERT {b $c016} == $21 && {$c017} == $c033
+        ASSERT {$c033} == $4220 && {$c035} == $5341 && {$c037} == $4349 && {$c039} == $3120 && {$c03b} == $312e && {$c03d} == $0a0a && {b $c03f} == 0
+        ORG $c033
+        defb    0
         ;; |TURBO's 'Improper argument': LD A,5 at BASIC_ERR_IMPROPER (&CB4D)
         ASSERT {b $cb4d} == $3e && {b $cb4e} == 5
 

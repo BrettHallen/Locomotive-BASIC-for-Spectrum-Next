@@ -1,5 +1,8 @@
 ' Screen memory written directly (POKE, machine code): Layer 2 must catch up.
 ' Run with a few seconds' settling time after the flag.
+'
+' Created with Claude Opus 5.5
+' Guided by Brett Hallen, Dec 2026
 10 MEMORY &9DFF:POKE &9F00,0:MODE 1
 20 FOR i=0 TO 79:POKE &C000+i,&F0:POKE &C800+i,i:NEXT
 30 v=0:FOR a=&D000 TO &D7CF STEP 7:POKE a,v:v=(v+3) MOD 256:NEXT

@@ -5,6 +5,9 @@
 ' t$ is "00:00:00". |TIME (as the runner's --expect checks) prints the date
 ' and the time; with no clock, "No clock". Wrong parameter counts and a
 ' string shorter than 8: Improper argument, which ON ERROR catches.
+'
+' Created with Claude Opus 5.5
+' Guided by Brett Hallen, Dec 2026
 10 MEMORY &9EFF:POKE &9F00,0:e=0:CLS
 20 h%=-1:m%=-1:s%=-1:|TIME,@h%,@m%,@s%
 30 d%=-1:mo%=-1:y%=-1:|DATE,@d%,@mo%,@y%

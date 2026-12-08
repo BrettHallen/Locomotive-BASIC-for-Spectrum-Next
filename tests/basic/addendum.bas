@@ -2,6 +2,9 @@
 ' runner's clock at 2026-12-07 22:14:00 and an SD card folder). Checks: the
 ' values they give, no BASIC error (ON ERROR counts any), and the runner's
 ' --expect on the last screen ("Speed is 7MHz" from |TURBO in a program).
+'
+' Created with Claude Opus 5.5
+' Guided by Brett Hallen, Dec 2026
 10 MEMORY &8FFF:POKE &9F00,0:e=0:ON ERROR GOTO 900
 20 d%=0:mo%=0:y%=0
 30 |DATE,@d%,@mo%,@y%

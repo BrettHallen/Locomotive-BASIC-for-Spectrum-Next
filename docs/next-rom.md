@@ -1,5 +1,8 @@
 # The NEXT ROM: commands for the Next
 
+Created with Claude\
+Guided by Brett Hallen, Dec 2026
+
 `src/next/nextrom.asm` is a CPC background ROM, upper ROM 6, for commands
 that use the Next's own hardware. A CPC program never sees it unless it
 uses one of its `|` commands, so everything Locomotive BASIC does stays as
@@ -26,6 +29,7 @@ only does what AMSDOS did, plus `|CD`).
 | `\|SPRITE,n,x,y[,mag]` | show sprite *n* at *x* (MODE 2 pixels), *y* (lines) from the picture's top left; *mag* as the Plus |
 | `\|SPRCLEAR` | hide every sprite |
 | `\|SPRHIT,a,b,@r%` | `r%` = -1 if sprites *a* and *b* overlap, else 0 |
+| `\|VER` | the start-up banner again, with the firmware's credit |
 
 Setting the speed typed at `Ready` says `Speed now 28MHz` (or 3.5, 7,
 14MHz). From a program it prints nothing, so the program's screen is left
@@ -239,6 +243,42 @@ and it plays slower.
 Not done: the Plus's raster interrupts, split screen, soft scroll and DMA
 sound; and writing to the ASIC's registers (&4000-&7FFF with the ASIC
 paged in) does nothing: a Plus program has to use these commands.
+
+## The start-up banner and |VER
+
+The CPC6128's banner (Amstrad's name and copyright, then BASIC's ` BASIC
+1.1`) is replaced by the Next's, which this ROM prints:
+
+     ZX Spectrum Next  Locomotive BASIC 1.1
+
+     ©1985 Locomotive Software Ltd.
+     Next port v0.1   28MHz   2048K
+
+    Ready
+
+- The text and the version are in [src/next/banner.asm](../src/next/banner.asm),
+  with markers for the version, the speed now (NEXTREG $07 bits 5-4, read
+  with interrupts off) and the memory, and one marking the line only
+  `|VER` prints (` Firmware ©1985 Amstrad plc`). © is CPC character 164.
+  Keep lines to 39 characters: at start-up the screen is MODE 1.
+- The firmware's `display_boot_message` returns at once under `NEXT`.
+  BASIC's sign-on text at &C033 is cut to nothing in the .NEX's copy of
+  BASIC (`src/main.asm`: an `ORG`/`defb 0` over the `INCBIN`, after
+  `ASSERT`s that the bytes there are BASIC 1.1's ` BASIC 1.1`,10,10,0 and
+  that &C016 loads that address; another ROM image fails the build). The
+  ROM file is not touched, so `make verify` still matches it.
+- `KL ROM WALK`, which BASIC calls before its sign-on, runs this ROM's
+  init; the first time (when it logs its commands) it prints the banner
+  from column 1, line 2, as the CPC's starts. BASIC then prints `Ready`.
+- `|VER` prints the same text with the `|VER`-only line, a word at a time:
+  a word that would reach the window's last column starts a new line, so
+  in MODE 0 (20 columns) the lines break between words.
+- **Memory.** No register says how much memory the Next has, so the init
+  maps page 223 into slot 3 and page 95 into slot 2 (interrupts off),
+  writes &A5 then &5A to page 223 and checks it keeps them while page 95
+  (where a 1MB Next could wrap to) stays 0. If so it is a 2MB Next (2048K),
+  if not 1MB (1024K). Both bytes and both slots are put back. nexemu is a
+  2MB Next; `-m 1` makes it a 1MB one (pages 96-223 read &FF).
 
 ## How it works
 

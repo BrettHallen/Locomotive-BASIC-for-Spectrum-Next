@@ -4,6 +4,9 @@
 ' frame at the edges, star r=120 round 320,200, FILL box 460-620 x 220-320,
 ' TAG text at 460,180, ink modes at 100/120,100, ORIGIN plot at 300,40,
 ' MASK line y=360, text window #1 columns 2-4 rows 20-22.
+'
+' Created with Claude Opus 5.5
+' Guided by Brett Hallen, Dec 2026
 10 MEMORY &9EFF:POKE &9F00,0:e=0:DEG
 20 MODE md:np=4:w=2:IF md=0 THEN np=16:w=4
 30 IF md=2 THEN np=2:w=1

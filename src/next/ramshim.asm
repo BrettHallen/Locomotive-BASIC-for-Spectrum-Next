@@ -1,3 +1,6 @@
+;; Created with Claude Opus 5.5
+;; Guided by Brett Hallen, Dec 2026
+;;
 ;; Included by src/next/driver.asm: the image lives in the driver page and
 ;; nx_hw_init copies it to NX_RAM with the driver page mapped into slot 1.
 ;;-----------------------------------------------------------------------------

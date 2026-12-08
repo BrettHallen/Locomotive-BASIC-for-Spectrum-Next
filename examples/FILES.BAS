@@ -1,4 +1,6 @@
 10 ' FILES.BAS - files on the SD card
+11 ' Created with Claude Opus 5.5
+12 ' Guided by Brett Hallen, Dec 2026
 20 ' Files go in the current folder: |CD on its own shows it,
 30 ' |CD,"name" changes it. CAT and |DIR list it.
 40 ' This program writes SCORES.TXT and BYTES.BIN and then

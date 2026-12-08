@@ -1,5 +1,8 @@
 # Memory map
 
+Created with Claude\
+Guided by Brett Hallen, Dec 2026
+
 ## Next 8K pages
 
 | Pages  | 16K bank | Contents                                                  |
