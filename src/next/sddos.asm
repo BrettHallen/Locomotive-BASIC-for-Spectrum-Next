@@ -30,6 +30,7 @@ IN_HEADER       EQU $b11f         ; the cassette manager's header buffers,
 OUT_HEADER      EQU $b164         ; free now that it has no tape
 
 ;; esxDOS (NextZXOS_and_esxDOS_APIs.pdf)
+M_GETDATE       EQU $8e
 F_OPEN          EQU $9a
 F_CLOSE         EQU $9b
 F_READ          EQU $9d
@@ -167,7 +168,7 @@ _dos_init_1:
         scf
         ret
 
-;; Default folder: /LOCOBASIC if there is one, else the folder NextZXOS
+;; Default folder: /LOCOBAS if there is one, else the folder NextZXOS
 ;; started us in (the .NEX's folder when run from the Browser). That folder
 ;; is remembered at the first start, so a CPC reset goes back to it too.
 dos_home:
@@ -191,7 +192,7 @@ _dos_home_1:
         ret     z
         ld      hl,dos_start_dir
         jp      dos_chdir
-dos_home_dir:   defb "/LOCOBASIC",0
+dos_home_dir:   defb "/LOCOBAS",0
 
 ;;=============================================================================
 ;; |DISC |DISC.IN |DISC.OUT |TAPE |TAPE.IN |TAPE.OUT
@@ -340,14 +341,19 @@ _dir_list_w2:
         ld      a,b
         ld      (dos_cols),a
         ld      (dos_col),a
-        ;; F_OPENDIR ".": short names, wildcard, sorted by name, no . and ..
+        ;; F_OPENDIR ".": short names, wildcard, no . and .. Not sorted by
+        ;; NextZXOS: its sort takes memory from its page allocator, which does
+        ;; not know that this program owns most of the Next's RAM (that hung
+        ;; on a real Next). The entries are sorted here instead (dir_insert).
+        xor     a
+        ld      (dir_n),a
         ld      a,F_OPENDIR
         ld      (esx_fn),a
         ld      de,(dos_pattern_ptr)
         ld      hl,-$4000
         add     hl,de
         ex      de,hl             ; DE = pattern in the window
-        ld      bc,$a029          ; B: sort/filter + wildcards; C: no dots, sort, short name
+        ld      bc,$a020          ; B: filter + wildcards, short names; C: no dots
         ld      hl,dos_dot
         ld      a,'*'
         call    esx_call_buf
@@ -366,11 +372,29 @@ _dir_list_next:
         jr      c,_dir_list_end
         or      a
         jr      z,_dir_list_end
-        call    dir_entry
+        call    dir_pack
+        call    dir_insert
         jr      _dir_list_next
 _dir_list_end:
         ld      a,(dos_dir_h)
         call    dos_close
+        ;; print them, in order
+        ld      hl,dir_tab
+        ld      a,(dir_n)
+_dir_list_p:
+        or      a
+        jr      z,_dir_list_pe
+        push    af
+        push    hl
+        call    dir_unpack
+        call    dir_entry
+        pop     hl
+        ld      de,16
+        add     hl,de
+        pop     af
+        dec     a
+        jr      _dir_list_p
+_dir_list_pe:
         ld      a,(dos_col)
         ld      hl,dos_cols
         cp      (hl)
@@ -392,6 +416,179 @@ _dir_list_end:
         ld      hl,msg_free
         jp      print_str
 dos_dot:        defb ".",0
+
+;; dos_dirent (attributes, "NAME.EXT", 0, time, date, size) -> dir_rec:
+;; attributes, NAME padded to 8, EXT padded to 3 (the sort key), size
+dir_pack:
+        ld      hl,dir_rec+1
+        ld      b,11
+_dir_pack_0:
+        ld      (hl),' '
+        inc     hl
+        djnz    _dir_pack_0
+        ld      hl,dos_dirent
+        ld      a,(hl)
+        ld      (dir_rec),a
+        inc     hl
+        ld      de,dir_rec+1
+        ld      b,8
+_dir_pack_1:
+        ld      a,(hl)
+        or      a
+        jr      z,_dir_pack_4
+        inc     hl
+        cp      '.'
+        jr      z,_dir_pack_3
+        ld      (de),a
+        inc     de
+        djnz    _dir_pack_1
+_dir_pack_2:                      ; (a short name has no more than 8)
+        ld      a,(hl)
+        or      a
+        jr      z,_dir_pack_4
+        inc     hl
+        cp      '.'
+        jr      nz,_dir_pack_2
+_dir_pack_3:
+        ld      de,dir_rec+9
+        ld      b,3
+_dir_pack_3a:
+        ld      a,(hl)
+        or      a
+        jr      z,_dir_pack_4
+        inc     hl
+        ld      (de),a
+        inc     de
+        djnz    _dir_pack_3a
+_dir_pack_4:                      ; to the 0, then past time and date
+        ld      a,(hl)
+        inc     hl
+        or      a
+        jr      nz,_dir_pack_4
+        ld      de,4
+        add     hl,de
+        ld      de,dir_rec+12
+        ld      bc,4
+        ldir
+        ret
+
+;; dir_rec into dir_tab (dir_n records of 16 bytes), sorted by name; a full
+;; table drops the rest
+dir_insert:
+        ld      a,(dir_n)
+        cp      DIR_MAX
+        ret     nc
+        ld      c,a               ; records left to compare
+        ld      hl,dir_tab
+_dir_insert_1:
+        ld      a,c
+        or      a
+        jr      z,_dir_insert_2
+        push    hl
+        inc     hl
+        ld      de,dir_rec+1
+        call    cmp11
+        pop     hl
+        jr      z,_dir_insert_1n
+        jr      nc,_dir_insert_2  ; this one comes after: insert here
+_dir_insert_1n:
+        ld      de,16
+        add     hl,de
+        dec     c
+        jr      _dir_insert_1
+_dir_insert_2:
+        ;; move records HL..end up by 16 (C of them)
+        push    hl
+        ld      a,c
+        or      a
+        jr      z,_dir_insert_3
+        ld      l,c
+        ld      h,0
+        add     hl,hl
+        add     hl,hl
+        add     hl,hl
+        add     hl,hl
+        ld      b,h
+        ld      c,l               ; bytes to move
+        pop     hl
+        push    hl
+        add     hl,bc
+        dec     hl                ; last byte
+        ld      d,h
+        ld      e,l
+        push    bc
+        ld      bc,16
+        ex      de,hl
+        add     hl,bc
+        ex      de,hl
+        pop     bc
+        lddr
+_dir_insert_3:
+        pop     de
+        ld      hl,dir_rec
+        ld      bc,16
+        ldir
+        ld      hl,dir_n
+        inc     (hl)
+        ret
+
+;; compare 11 bytes at HL with DE: Z equal, carry if (HL) is smaller
+cmp11:
+        ld      b,11
+_cmp11_1:
+        ld      a,(hl)
+        ex      de,hl
+        cp      (hl)
+        ex      de,hl
+        ret     nz
+        inc     hl
+        inc     de
+        djnz    _cmp11_1
+        ret
+
+;; dir_tab record HL -> dos_dirent, as F_READDIR gave it
+dir_unpack:
+        push    hl
+        ld      de,dos_dirent
+        ldi                       ; attributes
+        ld      b,8
+_dir_unpack_1:
+        ld      a,(hl)
+        inc     hl
+        cp      ' '
+        jr      z,_dir_unpack_2
+        ld      (de),a
+        inc     de
+_dir_unpack_2:
+        djnz    _dir_unpack_1
+        ld      a,(hl)
+        cp      ' '
+        jr      z,_dir_unpack_4
+        ld      a,'.'
+        ld      (de),a
+        inc     de
+        ld      b,3
+_dir_unpack_3:
+        ld      a,(hl)
+        cp      ' '
+        jr      z,_dir_unpack_4
+        ld      (de),a
+        inc     de
+        inc     hl
+        djnz    _dir_unpack_3
+_dir_unpack_4:
+        xor     a
+        ld      b,5               ; the 0, time and date
+_dir_unpack_5:
+        ld      (de),a
+        inc     de
+        djnz    _dir_unpack_5
+        pop     hl                ; the size: record + 12
+        ld      bc,12
+        add     hl,bc
+        ld      bc,4
+        ldir
+        ret
 
 ;; One directory entry from dos_dirent: attributes, name, 0, time, date, size
 dir_entry:
@@ -486,7 +683,7 @@ _dir_entry_9:
         ld      a,(dos_cols)
         cp      (hl)
         jp      z,print_crlf
-        ld      b,3
+        ld      b,2               ; 18 characters + 2: 4 fit in 80 columns
         jp      print_spaces
 
 ;;-----------------------------------------------------------------------------
@@ -1928,6 +2125,14 @@ _esx_call_2:
         ld      hl,(esx_out+6)
         ret
 
+;; For the NEXT ROM's clock commands, which reach it with KL FAR PCHL (ROM 7):
+;; M_GETDATE. Out: carry false and BC = date, DE = time (MS-DOS formats), H =
+;; seconds (whole), or carry true: no clock (or no valid time).
+dos_getdate:
+        ld      a,M_GETDATE
+        ld      (esx_fn),a
+        jp      esx_call_nowin
+
 ;; The stub, run in bank 5 at $4000 with interrupts off
 esx_image:
         DISP $4000
@@ -2052,6 +2257,8 @@ dos_path:       defs NM_FULL_LEN
 dos_path2:      defs NM_FULL_LEN
 dos_hdr:        defs 128
 dos_dirent:     defs 300
+dir_rec:        defs 16
+dir_n:          defb 0
 dos_start_set:  defb 0            ; dos_start_dir is set (kept across CPC resets)
 dos_start_dir:  defs 262          ; the folder NextZXOS started us in
 dos_code_end:
@@ -2059,5 +2266,7 @@ dos_code_end:
         ORG $e000
 dos_ibuf:       defs BUF_SIZE
 dos_obuf:       defs BUF_SIZE
+DIR_MAX         EQU 255
+dir_tab:        defs DIR_MAX*16   ; |DIR and CAT: the entries, sorted
 dos_end:
         ASSERT dos_end <= $10000

@@ -8,9 +8,17 @@ NX_PG_BASIC     EQU 50          ; BASIC 1.1 (upper ROM 0), 2 pages
 NX_PG_DRV       EQU 52          ; Next driver page (runs in slot 1, $2000-$3FFF)
 NX_PG_DOS       EQU 54          ; SD card DOS, upper ROM 7 (src/next/sddos.asm), 2 pages
 NX_PG_SHADOW    EQU 56          ; 2 pages: what Layer 2 shows of each CPC screen byte
+NX_PG_NEXT      EQU 58          ; NEXT ROM, upper ROM 6 (src/next/nextrom.asm), 2 pages
 NX_PG_L2        EQU 16          ; Layer 2 640x256x4: pages 16-25 (16K banks 8-12)
 NX_L2_BANK16    EQU 8           ; Layer 2 start, as a 16K bank number (NR $12)
 NX_RAM_BANK16   EQU 16          ; CPC RAM bank 0 as a 16K bank number (NR $13)
+
+;; ---- BASIC 1.1 variables used by the Next ROMs ----------------------------
+NX_BASIC_CURLINE EQU $ae1d      ; address of the line running; 0 in direct mode
+
+;; ---- upper ROM numbers ------------------------------------------------------
+NX_ROM_NEXT     EQU 6           ; the NEXT ROM: |FAST, |SLOW and later Next commands
+NX_ROM_DOS      EQU 7           ; the SD card DOS, in AMSDOS's place
 
 ;; ---- RAM reserved for the Next kernel shim --------------------------------
 ;; 256 bytes just below BASIC's fixed variables (&AC00). The firmware passes
@@ -18,10 +26,14 @@ NX_RAM_BANK16   EQU 16          ; CPC RAM bank 0 as a 16K bank number (NR $13)
 NX_RAM          EQU $ab00
 NX_RAM_SIZE     EQU $100
 NX_BASIC_TOP    EQU NX_RAM-1
-;; &AB80: the far calls (RST 3, far address, RET; address, ROM 7) the cassette
+;; &AB90: the far calls (RST 3, far address, RET; address, ROM 7) the cassette
 ;; jumpblock entries jump to in the SD card DOS: 13 x 7 bytes, set up by its
 ;; initialisation
-NX_DOS_FAR      EQU NX_RAM+$80
+NX_DOS_FAR      EQU NX_RAM+$90
+;; &ABFC: the NEXT ROM's 4-byte KL LOG EXT block (its commands' entry in the
+;; kernel's command chain), so it costs BASIC no memory
+NX_NEXT_RSX     EQU NX_RAM+$fc
+        ASSERT NX_DOS_FAR + 13*7 <= NX_NEXT_RSX
 
 ;; ---- Driver page jump table (slot 1) ---------------------------------------
 DRV_INIT        EQU $2000
@@ -34,6 +46,10 @@ DRV_KBD_SCAN    EQU $2012
 DRV_SOUND_REG   EQU $2015
 DRV_MODE_CLEAR  EQU $2018
 DRV_FRAME       EQU $201b
+DRV_SET_INKS    EQU $201e
+DRV_NEXT        EQU $2021         ; the NEXT ROM's functions, A = one of:
+DRV_NX_PALETTE  EQU 0             ;   |PALETTE: C = 0-31, DE = &GRB, HL = &GRB flashing
+DRV_NX_RELEASE  EQU 1             ;   INK: C = 0 border, 1-16 pens 0-15
 
 ;; ---- Next registers ----------------------------------------------------------
 NR_MACHINE      EQU $03         ; read: bits 6-4 display timing

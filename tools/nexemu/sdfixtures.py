@@ -2,10 +2,10 @@
 """Make the SD card folders the disc tests run on (nexemu -H folder).
 
 usage: sdfixtures.py folder          (emptied first)
-  tests/basic/disc.bas: the files go in folder/LOCOBASIC, the DOS's default
+  tests/basic/disc.bas: the files go in folder/LOCOBAS, the DOS's default
   folder, and folder/ROOT.TXT shows whether it went there
 usage: sdfixtures.py --home folder
-  tests/basic/home.bas: no /LOCOBASIC; the .NEX's folder is /APPS/LOCO
+  tests/basic/home.bas: no /LOCOBAS; the .NEX's folder is /APPS/LOCO
   (nexemu -c /APPS/LOCO/), with HOME.TXT in it
 """
 import os
@@ -38,7 +38,7 @@ if sys.argv[1] == '--home':
 
 root = sys.argv[1]
 shutil.rmtree(root, ignore_errors=True)
-d = os.path.join(root, 'LOCOBASIC')
+d = os.path.join(root, 'LOCOBAS')
 os.makedirs(os.path.join(d, 'SUB'))
 with open(os.path.join(root, 'ROOT.TXT'), 'wb') as f:
     f.write(b'root\r\n\x1a')

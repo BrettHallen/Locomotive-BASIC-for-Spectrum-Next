@@ -11,15 +11,16 @@
 110 PEN 2:PRINT "Locomotive BASIC for the Spectrum Next"
 120 PRINT STRING$(38,"-"):PEN 1:PRINT
 130 RESTORE 500
-140 FOR i=1 TO 8
+140 FOR i=1 TO 10
 150 READ f$,d$
-160 PEN 3:PRINT i;:PEN 1:PRINT f$;TAB(13);d$
+160 PEN 3:PRINT i MOD 10;:PEN 1:PRINT f$;TAB(13);d$
 170 NEXT
-180 PRINT:PRINT "Press 1 to 8 (ESC to stop)."
+180 PRINT:PRINT "Press 1 to 9 or 0 (ESC to stop)."
 190 PRINT "LIST and LOAD them to see how they work."
-200 k$=INKEY$:IF k$<"1" OR k$>"8" THEN 200
+200 k$=INKEY$:IF k$<"0" OR k$>"9" THEN 200
 210 RESTORE 500
-220 FOR i=1 TO VAL(k$):READ f$,d$:NEXT
+220 k=VAL(k$):IF k=0 THEN k=10
+225 FOR i=1 TO k:READ f$,d$:NEXT
 230 menu=1
 240 CHAIN f$
 500 DATA TEXT,"Modes, colours, windows"
@@ -30,3 +31,5 @@
 550 DATA EVENTS,"Timers, ON BREAK, ON SQ"
 560 DATA FILES,"Files on the SD card"
 570 DATA MATHS,"Functions, arrays, strings"
+580 DATA SPRITES,"CPC Plus colours, sprites"
+590 DATA CPCMAN,"A maze chase game"

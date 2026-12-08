@@ -84,7 +84,11 @@ _nx_drv_jp:
         ex      (sp),hl
         ret
 
-;; HL = current raster line (NR $1E/$1F). Uses A, BC.
+;; HL = current raster line (NR $1E/$1F). Uses A, BC. The line can change
+;; between the two reads: from 255 to 256 that read 0 (MSB 0, then LSB 0),
+;; and the tick count took the interrupt for a whole frame of ticks. So the
+;; MSB is read again, and all of it again if it changed. (At 3.5MHz the
+;; reads take an eighth of a line, so this was seen there first.)
 nx_raster:
         ld      bc,PORT_NR_SEL
         ld      a,NR_RASTER_MSB
@@ -98,6 +102,14 @@ nx_raster:
         out     (c),a
         inc     b
         in      l,(c)
+        dec     b
+        ld      a,NR_RASTER_MSB
+        out     (c),a
+        inc     b
+        in      a,(c)
+        and     1
+        cp      h
+        jr      nz,nx_raster
         ret
 
 ;; A Next line interrupt is a pulse of only 32-36 CPU cycles that the
@@ -151,9 +163,27 @@ nx_d_sound_reg:
 nx_d_mode_clear:
         call    nx_drv
         defw    DRV_MODE_CLEAR
+nx_d_set_inks:
+        call    nx_drv
+        defw    DRV_SET_INKS
 nx_d_frame:
         call    nx_drv
         defw    DRV_FRAME
+nx_d_next:                        ; the NEXT ROM's driver calls (RST 1 here)
+        call    nx_drv
+        defw    DRV_NEXT
+
+;; SCR SET INK / SCR SET BORDER: A = pen (0 border, 1-16 pens 0-15) is the
+;; firmware's again if |PALETTE had it. Keeps all.
+nx_ink_release:
+        push    bc
+        push    af
+        ld      c,a
+        ld      a,DRV_NX_RELEASE
+        call    nx_d_next
+        pop     af
+        pop     bc
+        ret
 
 ;; Mirror a line of D/C bytes starting at screen address HL (registers kept)
 nx_mirror_run_d:
@@ -364,53 +394,46 @@ nx_int_tick:
         ;; (zxula_timing.vhd), so the raster usually still reads one less than
         ;; the line just taken. Count from the next line, or that same line is
         ;; programmed again and the chain drops to one interrupt per frame.
+        ;; Entry 0 is line NX_VSYNC_LINE and the table goes round the frame
+        ;; from there, so the next entry is the first one more lines after
+        ;; entry 0 than the raster is (or entry 0 if none is). A few hundred
+        ;; T-states: it matters at 3.5MHz (|SLOW), where a tick is 11,667.
         call    nx_raster
-        inc     hl
-        ld      de,(nx_frame_lines)
+        inc     hl                ; HL = raster line now + 1
+        ld      bc,NX_VSYNC_LINE
         or      a
-        sbc     hl,de
-        jr      nc,_nx_int_tick_0
-        add     hl,de
-_nx_int_tick_0:
-        ex      de,hl             ; DE = raster line now + 1
-        ld      hl,$ffff
-        ld      (nx_best_d),hl
+        sbc     hl,bc
+        call    nx_mod_frame
+        ex      de,hl             ; DE = its lines after entry 0
         ld      hl,(nx_line_tab)
-        ld      c,0
+        inc     hl
+        inc     hl                ; entry 1
+        ld      a,1
 _nx_int_tick_1:
-        push    hl
+        ld      (nx_int_next),a
         ld      a,(hl)
         inc     hl
+        push    hl
         ld      h,(hl)
         ld      l,a
         ld      a,h
         and     1
-        ld      h,a               ; HL = line of entry C
+        ld      h,a               ; HL = the entry's line
         or      a
-        sbc     hl,de
-        call    nx_mod_frame      ; lines until it comes round
-        ld      a,h
-        or      l
-        jr      z,_nx_int_tick_2  ; this line, now: already passed
-        push    de
-        ld      de,(nx_best_d)
-        push    hl
-        or      a
-        sbc     hl,de
-        pop     hl
-        pop     de
-        jr      nc,_nx_int_tick_2
-        ld      (nx_best_d),hl
-        ld      a,c
-        ld      (nx_int_next),a
-_nx_int_tick_2:
+        sbc     hl,bc
+        call    nx_mod_frame      ; its lines after entry 0
+        scf
+        sbc     hl,de             ; carry: not after the raster
         pop     hl
         inc     hl
-        inc     hl
-        inc     c
-        ld      a,c
+        jr      nc,_nx_int_tick_3
+        ld      a,(nx_int_next)
+        inc     a
         cp      6
         jr      c,_nx_int_tick_1
+        xor     a
+        ld      (nx_int_next),a
+_nx_int_tick_3:
         ;; The copper moves the line interrupt on to the next table line
         ;; (drv_init builds its list), so nothing is programmed here.
         ;; ticks = entries from the one that was due up to the one before
@@ -447,33 +470,23 @@ _nx_int_tick_5:
         pop     bc
         ret
 
-;; MC WAIT FLYBACK: return once per frame, in the 'VSYNC' window: from the
-;; frame tick at line 200 up to line 223. The window is wider than the CPC's
-;; 8-line VSYNC because the frame tick's own interrupt work can take most of
-;; 8 lines. And only once per frame: a CPC needs well over the 0.5ms of its
-;; VSYNC to get round a BASIC FRAME loop, but at 28MHz the same loop came back
-;; three or four times inside the window, so FRAME no longer paced at 50Hz.
-;; Interrupts stay on throughout: polling with them off lost most of the
-;; 300Hz ticks that came while a program waited here (TIME ran slow). Instead,
-;; the raster is read again if a tick (which also selects NEXTREGs) came
-;; between selecting the register and reading it. Uses A, BC (saved by caller).
+;; MC WAIT FLYBACK: return once per frame, in the 'VSYNC' window: after the
+;; frame tick (line 200) has been handled and before the second tick after
+;; it (line 304 at 50Hz, 24 at 60Hz), i.e. while the next table entry is 1
+;; or 2. The window is far wider than the CPC's 8-line VSYNC because the
+;; frame tick's own interrupt work takes 2-3 lines at 28MHz and about 27 at
+;; 3.5MHz (|SLOW), and a BASIC FRAME loop must get round inside it. Only once
+;; per frame: at 28MHz the same loop comes back many times inside the window,
+;; so FRAME would no longer pace at 50Hz. Interrupts stay on throughout
+;; (polling with them off lost the 300Hz ticks that came while a program
+;; waited here, and TIME ran slow). Uses A (BC saved by the caller).
 nx_wait_flyback:
         push    hl
 _nx_wait_flyback_1:
-        ld      a,(TIME_)
-        ld      h,a
-        ld      bc,PORT_NR_SEL
-        ld      a,NR_RASTER_LSB   ; lines are < 320, so 200-223 are the only
-        out     (c),a             ; ones whose low byte is 200-223
-        inc     b
-        in      l,(c)
-        ld      a,(TIME_)
-        cp      h
-        jr      nz,_nx_wait_flyback_1
-        ld      a,l
-        sub     NX_VSYNC_LINE
-        cp      24
-        jr      nc,_nx_wait_flyback_1
+        ld      a,(nx_int_next)
+        dec     a
+        cp      2
+        jr      nc,_nx_wait_flyback_1 ; not between the frame tick and tick 2
         ld      a,(nx_frame_count)
         ld      hl,nx_flyback_frame
         cp      (hl)

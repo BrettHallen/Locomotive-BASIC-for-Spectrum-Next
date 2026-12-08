@@ -2,8 +2,10 @@
  *
  * Only what this project uses: Z80 + NEXTREG, MMU slots, Layer 2 640x256x4
  * (palette, Y scroll, clip, write-paging for 0-16K), line/ULA interrupts,
- * 8x5 keyboard, AY register writes, copper (WAIT on lines, MOVE). No ROMs,
- * no ULA screen; DivMMC only as the esxDOS file calls (-H).
+ * 8x5 keyboard, AY register writes, copper (WAIT on lines, MOVE), hardware
+ * sprites (4-bit patterns, anchors only: no relative sprites, rotation or
+ * mirroring). No ROMs, no ULA screen; DivMMC only as the esxDOS file calls
+ * (-H).
  *
  * usage: nexemu file.nex [options]
  *   -f N            run N frames (default 200)
@@ -24,6 +26,11 @@
  *                   DivMMC automap on) work on files in host folder dir
  *   -c folder       with -H: the current folder at start (default /), as
  *                   NextZXOS leaves it in the .NEX's folder
+ *   -d "YYYY-MM-DD hh:mm:ss"  with -H: a real-time clock (M_GETDATE) showing
+ *                   that time at frame 0 and running at 50 frames a second;
+ *                   without it M_GETDATE says there is no clock
+ *
+ * The CPU speed follows NEXTREG $07 (fewer T-states per line below 28MHz).
  * Debugging and timing options are listed in docs/firmware-port.md.
  *
  * Interrupts follow the core source: a line interrupt fires at pixel clock
@@ -40,9 +47,12 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <fnmatch.h>
+#include <time.h>
 
 #define PAGES 224
-static int LINE_T = 1824;
+static int LINE_T = 1824;   /* T-states per line at the current CPU speed */
+static int LINE_T28;        /* ... at 28MHz (LINE_T at start-up, after -L / -48) */
+static int cpu_speed = 3;   /* NEXTREG $07: 0 = 3.5MHz, 1 = 7, 2 = 14, 3 = 28MHz */
 static int timing_48 = 0;
 static int pulse_t = 36;    /* -p: INT pulse length in T-states */   /* T-states per line; -L to change (fewer = slower CPU) */
 /* ZX 128K display timing at 50Hz (zxula_timing.vhd): 456 pixel clocks
@@ -65,6 +75,11 @@ typedef struct {
     uint8_t ayreg, ay[16];
     uint16_t l2pal[256];      /* 9-bit */
     uint16_t ulapal[256];
+    uint16_t sprpal[256];     /* sprites' first palette */
+    uint8_t sattr[128][5];    /* sprite attributes */
+    uint8_t spat[16384];      /* pattern RAM */
+    int sidx, ssub, spos;     /* port $303B: attribute slot, byte in it; pattern address */
+    uint8_t sclip[4]; int sclip_idx;
     uint8_t pal_first_done, pal_first;
     int clip_idx;
     uint8_t clip[4];
@@ -108,11 +123,13 @@ static void nrw(void *c, uint8_t r, uint8_t v) {
     if (r >= 0x50 && r <= 0x57 && m->frame > 10 && (v < 16 || v >= 64) && !esxmap) fprintf(stderr, "MMU%d=%d pc=%04x[%d] sp=%04x f=%llu line=%d\n", r - 0x50, v, m->cpu.pc, m->nr[0x50 + (m->cpu.pc >> 13)], m->cpu.sp, (unsigned long long)m->frame, m->line), mmu_bad = 1;
     switch (r) {
     case 0x18: m->clip[m->clip_idx & 3] = v; m->clip_idx = (m->clip_idx + 1) & 3; break;
-    case 0x1c: if (v & 1) m->clip_idx = 0; break;
+    case 0x19: m->sclip[m->sclip_idx & 3] = v; m->sclip_idx = (m->sclip_idx + 1) & 3; break;
+    case 0x1c: if (v & 1) m->clip_idx = 0; if (v & 2) m->sclip_idx = 0; break;
     case 0x41: {
         int pal = (m->nr[0x43] >> 4) & 7;
         if (pal == 1) m->l2pal[m->nr[0x40]] = (v << 1) | ((v & 2) ? 1 : 0) | (v & 1);
         if (pal == 0) m->ulapal[m->nr[0x40]] = (v << 1) | ((v & 2) ? 1 : 0) | (v & 1);
+        if (pal == 2) m->sprpal[m->nr[0x40]] = (v << 1) | ((v & 2) ? 1 : 0) | (v & 1);
         if (!(m->nr[0x43] & 0x80)) m->nr[0x40]++;
         break; }
     case 0x44: {
@@ -121,11 +138,22 @@ static void nrw(void *c, uint8_t r, uint8_t v) {
         else {
             if (pal == 1) m->l2pal[m->nr[0x40]] = (m->pal_first << 1) | (v & 1);
             if (pal == 0) m->ulapal[m->nr[0x40]] = (m->pal_first << 1) | (v & 1);
+            if (pal == 2) m->sprpal[m->nr[0x40]] = (m->pal_first << 1) | (v & 1);
             m->pal_first_done = 0;
             if (!(m->nr[0x43] & 0x80)) m->nr[0x40]++;
         }
         break; }
     case 0x40: m->pal_first_done = 0; break;
+    case 0x07: {   /* CPU speed: the video timing stays, so a line has fewer
+                      T-states at a lower speed (LINE_T28 >> (3 - speed)) */
+        int ns = v & 3;
+        if (ns != cpu_speed) {
+            int nl = LINE_T28 >> (3 - ns);
+            m->tline = (int)((long)m->tline * nl / LINE_T);
+            LINE_T = nl;
+            cpu_speed = ns;
+        }
+        break; }
     case 0xc8: m->intstatus &= ~v; return;
     case 0x8e: m->nr[0x50] = m->nr[0x51] = 0xff; break;   /* ROM (3) into slots 0/1 */
     case 0x60:   /* copper 8-bit write: even address = MSB */
@@ -141,7 +169,7 @@ static void nrw(void *c, uint8_t r, uint8_t v) {
         if ((v & 0xc0) && (v & 0xc0) != 0x80) m->cop_pc = 0;
         break;
     }
-    if (r != 0x18) m->nr[r] = v;
+    if (r != 0x18 && r != 0x19) m->nr[r] = v;
     if (r == 0x40) m->nr[0x40] = v;
 }
 static uint8_t nrr(M *m, uint8_t r) {
@@ -154,6 +182,8 @@ static uint8_t nrr(M *m, uint8_t r) {
     case 0xb1: return m->ext1;
     case 0x10: return m->buttons;
     case 0xc8: return m->intstatus;
+    case 0x07: return (m->nr[0x07] & 3) | cpu_speed << 4;   /* bits 5-4: the current speed */
+    case 0x19: return m->sclip[m->sclip_idx & 3];
     default: return m->nr[r];
     }
 }
@@ -174,6 +204,13 @@ static void pout(void *c, uint16_t p, uint8_t v) {
     if (p == 0x243b) { m->nrsel = v; return; }
     if (p == 0x253b) { nrw(m, m->nrsel, v); return; }
     if (p == 0x123b) { if (!(v & 0x10)) m->p123b = v; return; }
+    if (p == 0x303b) { m->sidx = v & 127; m->ssub = 0; m->spos = (v & 63) * 256 + (v & 128); return; }
+    if ((p & 0xff) == 0x57) {                  /* attributes; the 5th only if attr 3 bit 6 */
+        m->sattr[m->sidx][m->ssub++] = v;
+        if (m->ssub == 4 && !(m->sattr[m->sidx][3] & 0x40)) m->sattr[m->sidx][4] = 0, m->ssub = 5;
+        if (m->ssub == 5) m->ssub = 0, m->sidx = (m->sidx + 1) & 127;
+        return; }
+    if ((p & 0xff) == 0x5b) { m->spat[m->spos] = v; m->spos = (m->spos + 1) & 16383; return; }
     if ((p & 0xc002) == 0xc000) { if ((v & 0x9c) == 0x9c) { if (aylog) fprintf(aylog, "%llu sel %02x\n", (unsigned long long)m->frame, v); } else m->ayreg = v; return; }
     if ((p & 0xc002) == 0x8000) { m->ay[m->ayreg & 15] = v; if (aylog) fprintf(aylog, "%llu %d %d\n", (unsigned long long)m->frame, m->ayreg & 15, v); return; }
     if ((p & 1) == 0) { m->border = v & 7; return; }
@@ -185,6 +222,40 @@ static int rgb(uint16_t c9, int *r, int *g, int *b) {
     *b = (c9 & 7) * 255 / 7;
     return 0;
 }
+/* Sprites over screenshot row y (NR $15 bit 0 on; layer order SLU only).
+   Coordinates are the 320x256 ones Layer 2 640x256 uses, a sprite pixel is
+   two screenshot pixels wide. Clip window NR $19 in the over-border mode
+   (NR $15 bits 5 and 1: X doubled), else 0-255 x 0-191 offset by 32. */
+static void sprites_row(M *m, int y, uint8_t *row) {
+    uint8_t c15 = m->nr[0x15];
+    if (!(c15 & 1)) return;
+    int cx1, cx2, cy1 = m->sclip[2], cy2 = m->sclip[3];
+    if ((c15 & 0x22) == 0x22) cx1 = m->sclip[0] * 2, cx2 = m->sclip[1] * 2 + 1;
+    else if (c15 & 2) cx1 = 0, cx2 = 319, cy1 = 0, cy2 = 255;
+    else cx1 = m->sclip[0] + 32, cx2 = m->sclip[1] + 32, cy1 += 32, cy2 += 32;
+    if (y < cy1 || y > cy2) return;
+    for (int k = 0; k < 128; k++) {
+        int n = (c15 & 0x40) ? 127 - k : k;   /* bit 6: sprite 0 on top, so drawn last */
+        uint8_t *a = m->sattr[n];
+        if (!(a[3] & 0x80) || !(a[4] & 0x80)) continue;   /* visible, 4-bit anchor */
+        int sx = a[0] | (a[2] & 1) << 8, sy = a[1] | (a[4] & 1) << 8;
+        int xs = 1 << ((a[4] >> 3) & 3), ys = 1 << ((a[4] >> 1) & 3);
+        int dy = (y - sy) & 511;
+        if (dy >= 16 * ys) continue;
+        int pat = ((a[3] & 63) << 1 | ((a[4] >> 6) & 1)) * 128;
+        for (int dx = 0; dx < 16 * xs; dx++) {
+            int x = (sx + dx) & 511;
+            if (x < cx1 || x > cx2 || x >= 320) continue;
+            int px = dx / xs, py = dy / ys;
+            uint8_t b = m->spat[(pat + py * 8 + px / 2) & 16383];
+            int pix = (px & 1) ? (b & 15) : (b >> 4);
+            if (pix == (m->nr[0x4b] & 15)) continue;
+            int r, g, bl;
+            rgb(m->sprpal[(a[2] & 0xf0) | pix], &r, &g, &bl);
+            for (int h = 0; h < 2; h++) { row[(x * 2 + h) * 3] = r; row[(x * 2 + h) * 3 + 1] = g; row[(x * 2 + h) * 3 + 2] = bl; }
+        }
+    }
+}
 static void shot(M *m, const char *fn) {
     FILE *f = fopen(fn, "wb");
     if (!f) { perror(fn); return; }
@@ -193,6 +264,13 @@ static void shot(M *m, const char *fn) {
         fwrite(m->ram, 1, sizeof m->ram, f);
         fwrite(m->nr, 1, sizeof m->nr, f);
         for (int i = 0; i < 256; i++) { uint8_t c[2] = { m->l2pal[i] & 0xff, m->l2pal[i] >> 8 }; fwrite(c, 1, 2, f); }
+        /* then the ULA and sprite palettes, the sprite attributes (5 bytes
+           each), the pattern RAM and the sprite clip window */
+        for (int i = 0; i < 256; i++) { uint8_t c[2] = { m->ulapal[i] & 0xff, m->ulapal[i] >> 8 }; fwrite(c, 1, 2, f); }
+        for (int i = 0; i < 256; i++) { uint8_t c[2] = { m->sprpal[i] & 0xff, m->sprpal[i] >> 8 }; fwrite(c, 1, 2, f); }
+        fwrite(m->sattr, 1, sizeof m->sattr, f);
+        fwrite(m->spat, 1, sizeof m->spat, f);
+        fwrite(m->sclip, 1, 4, f);
         fclose(f);
         return;
     }
@@ -218,6 +296,7 @@ static void shot(M *m, const char *fn) {
             }
             row[x * 3] = r; row[x * 3 + 1] = g; row[x * 3 + 2] = b;
         }
+        sprites_row(m, y, row);
         fwrite(row, 1, sizeof row, f);
         fwrite(row, 1, sizeof row, f);
     }
@@ -228,6 +307,7 @@ static void shot(M *m, const char *fn) {
    NextZXOS_and_esxDOS_APIs.pdf. Paths are FAT-like: case-insensitive, '/'
    or '\' separators, relative to the current directory of the one drive. */
 static char *esx_root;                 /* host folder */
+static long long rtc_base = -1;         /* -d: the RTC's time at frame 0 (none: no RTC) */
 static char esx_cwd[512] = "/";        /* current directory, '/'-separated */
 static long esx_calls;
 typedef struct { FILE *f; int dir, filter; char **names; int n, pos; char path[1024], wild[64]; } EsxH;
@@ -372,6 +452,11 @@ static void esx_call(M *m, uint8_t fn) {
         /* B $20: wildcard in DE; B $80: C = filter: $80 no files, $40 no dirs, $20 no dots */
         if (z->b & 0x20) esx_str(m, de, e->wild, sizeof e->wild);
         e->filter = (z->b & 0x80) ? z->c : 0;
+        /* NextZXOS sorts (C bit 3) in memory from its page allocator, which
+           does not know the .NEX owns most of the RAM: on a real Next the
+           call hung. Treat asking for it as a crash. */
+        if (e->filter & 0x08) { fprintf(stderr, "ESX F_OPENDIR with sorting: hangs on a real Next\n"); exit(2); }
+        if (z->b & 0x18) { fprintf(stderr, "ESX F_OPENDIR: LFN modes not emulated\n"); exit(2); }
         struct dirent *de2;
         while ((de2 = readdir(d))) {
             char sn[16]; esx_short(de2->d_name, sn);
@@ -394,7 +479,10 @@ static void esx_call(M *m, uint8_t fn) {
             e->names[e->n++] = strdup(de2->d_name);
         }
         closedir(d);
+        /* unsorted, as in a FAT directory: here, reverse name order, so a
+           listing that needs sorting shows it */
         qsort(e->names, e->n, sizeof *e->names, esx_cmp);
+        for (int i = 0; i < e->n / 2; i++) { char *t = e->names[i]; e->names[i] = e->names[e->n - 1 - i]; e->names[e->n - 1 - i] = t; }
         z->a = slot + 1;
         break; }
     case 0xa4: {                                            /* F_READDIR, short names */
@@ -443,6 +531,15 @@ static void esx_call(M *m, uint8_t fn) {
         fprintf(stderr, "ESX rename %s %s\n", name, n2);
         break; }
     case 0xb1: z->b = 0; z->c = 1; z->d = 0; z->e = 0; break;   /* F_GETFREE: 32MB */
+    case 0x8e: {                                            /* M_GETDATE */
+        if (rtc_base < 0) { z->b = z->c = z->d = z->e = 0; z->f |= 1; return; }   /* no RTC */
+        time_t t = (time_t)(rtc_base + (long long)(m->frame / 50));   /* 50 frames a second */
+        struct tm tm; gmtime_r(&t, &tm);
+        bc = (uint16_t)((tm.tm_year - 80) << 9 | (tm.tm_mon + 1) << 5 | tm.tm_mday);
+        de = (uint16_t)(tm.tm_hour << 11 | tm.tm_min << 5 | tm.tm_sec / 2);
+        z->b = bc >> 8; z->c = bc; z->d = de >> 8; z->e = de;
+        z->h = tm.tm_sec; z->l = 0xff;
+        break; }
     default: err = 22; fprintf(stderr, "ESX call %02x not emulated\n", fn);
     }
     if (err) { z->a = err; z->f |= 1; fprintf(stderr, "ESX call %02x: error %d\n", fn, err); } else z->f &= ~1;
@@ -452,7 +549,7 @@ static void esx_call(M *m, uint8_t fn) {
 typedef struct { int row, bit; } K;
 static int zxkey(char ch, K *k, int *n) {
     static const char *rows[8] = { "\001zxcv", "asdfg", "qwert", "12345", "09876", "poiuy", "\nlkjh", " \002mnb" };
-    const char *sym = "\"p:z;o,n.m=l+k-j*b/v(8)9<r>t?c!1$4#3&6'7_0@2^h|s\\d{f}g[y]u";
+    const char *sym = "\"p:z;o,n.m=l+k-j*b/v(8)9<r>t?c!1$4%5#3&6'7_0@2^h|s\\d{f}g[y]u";
     *n = 0;
     char c = ch;
     if (c == 27) { k[0] = (K){0, 0}; k[1] = (K){7, 0}; *n = 2; return 1; }   /* CAPS SHIFT + SPACE (BREAK) */
@@ -480,6 +577,12 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "-f")) frames = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-T")) trace = 1;
         else if (!strcmp(argv[i], "-H")) esx_root = argv[++i];
+        else if (!strcmp(argv[i], "-d")) {   /* RTC: "YYYY-MM-DD hh:mm:ss" at frame 0 */
+            struct tm tm = {0};
+            if (sscanf(argv[++i], "%d-%d-%d %d:%d:%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday, &tm.tm_hour, &tm.tm_min, &tm.tm_sec) != 6) { fprintf(stderr, "-d: YYYY-MM-DD hh:mm:ss\n"); return 1; }
+            tm.tm_year -= 1900; tm.tm_mon -= 1;
+            rtc_base = (long long)timegm(&tm);
+        }
         else if (!strcmp(argv[i], "-c")) snprintf(esx_cwd, sizeof esx_cwd, "%s", argv[++i]);
         else if (!strcmp(argv[i], "-N")) tracen = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-S")) tstart = atoi(argv[++i]);
@@ -505,6 +608,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "-s") && argv[i + 1][0] == '+') { char *s = argv[++i]; rshots[nrshots].frame = atoi(s + 1); rshots[nrshots].file = strchr(s, ':') + 1; nrshots++; }
         else if (!strcmp(argv[i], "-s")) { char *s = argv[++i]; char *c = strchr(s, ':'); shots[nshots].frame = atoi(s); shots[nshots].file = c + 1; nshots++; }
     }
+    LINE_T28 = LINE_T;
+    m.nr[0x07] = 3;
     FILE *f = fopen(argv[1], "rb");
     if (!f) { perror(argv[1]); return 1; }
     uint8_t hdr[512];
@@ -541,7 +646,6 @@ int main(int argc, char **argv) {
     int si = 0;
     while (m.frame < (uint64_t)frames) {
         m.pchist[m.pch & 4095] = z->pc; m.pcslot[m.pch & 4095] = m.nr[0x50 + (z->pc >> 13)]; m.pch++;
-        if (prof && (int)m.frame >= tstart) phist[m.nr[0x50 + (z->pc >> 13)]][z->pc >> 2]++;
         if (icount < itrace && (int)m.frame >= tstart) { fprintf(stderr, "%04x[%d] A=%02x F=%02x BC=%02x%02x DE=%02x%02x HL=%02x%02x SP=%04x IX=%04x\n", z->pc, m.nr[0x50 + (z->pc >> 13)], z->a, z->f, z->b, z->c, z->d, z->e, z->h, z->l, z->sp, z->ix); icount++; }
         if (z->pc == pccount) pchits++;
         if (diprof && (int)m.frame >= tstart) {
@@ -562,6 +666,7 @@ int main(int argc, char **argv) {
         if (stopzero && z->pc == 0 && m.frame > 10) { fprintf(stderr, "PC=0 at frame %llu line %d\n", (unsigned long long)m.frame, m.line); crashed = 1; break; }
         int previff = z->iff1; uint16_t prevpc = z->pc; uint8_t prevpg = m.nr[0x50 + (z->pc >> 13)];
         int t = z80_step(z);
+        if (prof && (int)m.frame >= tstart) phist[prevpg][prevpc >> 2] += t;   /* T-states */
         if (eitrace && (int)m.frame >= eitrace && !previff && z->iff1) fprintf(stderr, "EI at %04x[%d] f=%llu line=%d sp=%04x\n", prevpc, prevpg, (unsigned long long)m.frame, m.line, z->sp);
         if (m.intpend > 0) {
             /* INT is a fixed-length pulse that the acknowledge does not
@@ -578,7 +683,7 @@ int main(int argc, char **argv) {
                255 of the previous line (zxula_timing.vhd) */
             int lt = ((m.nr[0x22] & 1) << 8) | m.nr[0x23];
             int trig = lt == 0 ? FRAME_LINES - 1 : lt - 1;
-            if ((m.nr[0x22] & 2) && !m.lifired && m.line == trig && m.tline >= 255 * 4) {
+            if ((m.nr[0x22] & 2) && !m.lifired && m.line == trig && m.tline >= (255 * 4 * LINE_T) / LINE_T28) {
                 m.lifired = 1; m.intpend = pulse_t; m.intacc = 0; m.intstatus |= 2; linehist[lt & 511]++;
             }
         }
@@ -631,8 +736,8 @@ int main(int argc, char **argv) {
     if (esx_calls) fprintf(stderr, "esxDOS calls: %ld\n", esx_calls);
     for (int i = 0; i < 512; i++) if (linehist[i]) fprintf(stderr, "line %d: %ld\n", i, linehist[i]);
     if (pccount >= 0) fprintf(stderr, "PC %04x reached %ld times\n", pccount, pchits);
-    if (prof) {   /* top 40 4-byte buckets */
-        for (int k = 0; k < 40; k++) {
+    if (prof) {   /* top 400 4-byte buckets, by T-states spent */
+        for (int k = 0; k < 400; k++) {
             uint32_t best = 0; int bp = 0, ba = 0;
             for (int pg = 0; pg < 256; pg++) for (int a = 0; a < 16384; a++) if (phist[pg][a] > best) { best = phist[pg][a]; bp = pg; ba = a; }
             if (!best) break;

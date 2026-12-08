@@ -111,7 +111,9 @@ short: a character is 8 runs of 1-2 bytes. The longest common one is the
 hardware scroll, about 134,000 T-states at 28MHz. That is slightly more than
 the 300Hz interval, so a tick in about every scroll can be lost. See
 [interrupts](firmware-port.md#2b-interrupts) for how the 300Hz chain is kept
-intact anyway.
+intact anyway. At 7MHz (`|SLOW`) the same scroll lasts nearly a frame with
+interrupts off, so TIME (and sound) can lose a tick or two per scroll there
+(3.5MHz would lose about a frame): see [next-rom.md](next-rom.md).
 
 ## Writes the firmware does not make
 
@@ -143,6 +145,11 @@ display about 9 times a second rather than 50. Programs that draw through the
 firmware (`PRINT`, `PLOT`, `DRAW`, `FILL`, `SCR` calls) are not affected:
 they are drawn at once. The redraw reads the 16K the CRTC shows (bank 1 or
 3), whatever RAM configuration is selected.
+
+Below 28MHz (`|SLOW`) the check runs on the frame tick only, with six ticks'
+worth, and the amounts halve with each halving of the speed, so it keeps
+the same share of the CPU: at 7MHz (`|SLOW`) 192 bytes a frame (768 after
+a difference) and a whole screen in about 1.7 s.
 
 The rates are `SYNC_SLOW`, `SYNC_FAST`, `SYNC_HOT` and `SYNC_MAXDIFF` in
 `src/next/driver.asm`. `tests/basic/poke.bas` checks the catch-up.

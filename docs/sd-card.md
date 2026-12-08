@@ -8,7 +8,7 @@ changed: they see a background ROM in ROM 7, as on a 6128.
 
 ## For the user
 
-**Folder.** At start-up the DOS changes to `/LOCOBASIC` on the SD card if
+**Folder.** At start-up the DOS changes to `/LOCOBAS` on the SD card if
 that folder exists (`make sd` builds it: copy it to the card's root).
 Otherwise it uses the folder NextZXOS started it in: the .NEX file's folder
 when it was started from the Browser. That folder is remembered, so a CPC
@@ -33,7 +33,7 @@ and its ASCII text files (the data files programs read with `OPENIN`),
 ready for the SD card:
 
     python3 tools/cpcfiles.py list GAME.DSK
-    python3 tools/cpcfiles.py extract GAME.DSK -o /Volumes/NEXT/LOCOBASIC
+    python3 tools/cpcfiles.py extract GAME.DSK -o /Volumes/NEXT/LOCOBAS
 
 Binaries and screens are listed as skipped, since the aim is to run BASIC
 programs, not CPC software in general. Tests:
@@ -76,14 +76,15 @@ CP/M. Escape is not checked during a file operation.
 
 **Memory.** The DOS keeps its variables and its two 2K buffers in its own
 pages, so it takes none of BASIC's memory. The kernel still takes 4 bytes
-below HIMEM for every background ROM: HIMEM after a reset is **43643**
+below HIMEM for it, as for any background ROM (the NEXT ROM avoids that, see
+[next-rom.md](next-rom.md)): HIMEM after a reset is **43643**
 (a 6128 with AMSDOS: 42619). BASIC's own file buffers are allocated by BASIC,
 as on a CPC.
 
 ## How it works
 
 **ROM 7.** Pages 54-55 (`NX_PG_DOS`). The RAM shim's ROM select maps ROM 7
-to them and every other number to BASIC. The firmware's `KL ROM WALK` (called
+to them (ROM 6 to the NEXT ROM) and every other number to BASIC. The firmware's `KL ROM WALK` (called
 by BASIC at start-up) finds a background ROM there and calls its
 initialisation at &C006, which:
 
@@ -91,12 +92,12 @@ initialisation at &C006, which:
   Next);
 - copies the 13 cassette jumpblock entries (CAS IN OPEN at &BC77 to CAS
   CATALOG at &BC9B) for `|TAPE`;
-- writes 13 far-call stubs into the RAM shim at &AB80 (`RST 3`, the far
+- writes 13 far-call stubs into the RAM shim at &AB90 (`RST 3`, the far
   address, `RET`, then the far address: routine, ROM 7), and points the
   jumpblock entries at them with `JP` (`|DISC`). The `RET` is needed because
   a FAR CALL returns to the byte after its address, which in the jumpblock
   would be the next entry;
-- changes to `/LOCOBASIC` if it exists, else to the folder NextZXOS
+- changes to `/LOCOBAS` if it exists, else to the folder NextZXOS
   started it in (read with `F_GETCWD` at the first start and kept in the
   DOS's pages: `dos_home`).
 
@@ -137,6 +138,26 @@ CPC RAM, under the ROMs and into screen memory alike. After a direct load,
 the DOS asks the driver for a full Layer 2 redraw (`drv_pending`), since the
 screen may have been loaded.
 
+**Directories.** `|DIR` and `CAT` read the folder with `F_OPENDIR` (8.3
+names, wildcard, no `.`/`..`) and `F_READDIR`, and sort the entries
+themselves (up to 255, in the DOS's pages). Asking NextZXOS to sort them
+hung a real Next (core 3.03.03): its sort takes memory from its bank
+allocator (`IDE_BANK`), and the DOS no longer asks for it. `nexemu` stops
+with an error if the DOS does, and gives entries in reverse order, so
+`tests/basic/dir.bas` checks the sorting.
+
+**NextZXOS's bank allocator.** The pages this program uses (CPC RAM 32-47,
+firmware, BASIC, driver, DOS and shadow 48-57, Layer 2 16-25) are not
+reserved with NextZXOS's allocator, which hands out free 8K banks from the
+highest number down. Of the esxDOS calls the DOS makes, only the directory
+sort is documented to allocate, and it is no longer used. Reserving the
+pages at start-up (`IDE_BANK` reason 2 through `M_P3DOS`, called with RAM 7
+paged and NextZXOS's TSTACK) is possible but has not been done: it would be
+a new kind of call (alternate registers, +3DOS error conventions) that
+`nexemu` cannot check, and a mistake there would stop the program at
+start-up on every Next. Worth doing if another NextZXOS call that
+allocates is ever needed.
+
 esxDOS errors become AMSDOS's: no such file &12 ("not found"), exists &11,
 disc full &14, read-only or access denied &16. Any other is reported as "SD
 card error n" and returned as &48 (bit 6, like an FDC "not ready").
@@ -151,8 +172,8 @@ while the card is busy. A CPC's disc access does the same.
 `F_READDIR`); `-c /path/` sets the folder it starts in, as NextZXOS does
 for the .NEX's folder. `tools/nexemu/sdfixtures.py` makes the test folders.
 In `make basic-tests`, `tests/basic/disc.bas` covers everything above
-except `|TAPE` (its files are in `/LOCOBASIC`), and `tests/basic/home.bas`
-the fallback to the start folder when there is no `/LOCOBASIC`. `tools/nexemu/screentext.py dump.ram build/locobasic.sym`
+except `|TAPE` (its files are in `/LOCOBAS`), and `tests/basic/home.bas`
+the fallback to the start folder when there is no `/LOCOBAS`. `tools/nexemu/screentext.py dump.ram build/locobasic.sym`
 prints the CPC screen as text, to see messages and `|DIR` listings.
 
 The emulator does not run NextZXOS, so the call method itself (paging,

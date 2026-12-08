@@ -17,6 +17,11 @@
 ;; A one-row CRTC hardware roll becomes a Layer 2 Y-scroll of 8 lines.
 ;;=============================================================================
 
+        MACRO CPCCOL r,g,b
+        defb (((r)*7+1)/2 << 5) | (((g)*7+1)/2 << 2) | (((b)*7+1)/2 >> 1)
+        defb (((b)*7+1)/2) & 1
+        ENDM
+
 L2_TOP          EQU 28            ; first Layer 2 row of the CPC picture
 L2_WIN          EQU $e000         ; slot 7 window
 SRC_WIN         EQU $c000         ; slot 6 window
@@ -32,6 +37,8 @@ SRC_WIN         EQU $c000         ; slot 6 window
         jp      drv_sound_reg     ; $2015
         jp      drv_mode_clear    ; $2018
         jp      drv_frame         ; $201b
+        jp      drv_set_inks      ; $201e
+        jp      drv_next          ; $2021
 
 ;; ---- variables (this page is RAM, so they persist) ----
 drv_base:       defb $c0          ; displayed 16K block (high byte)
@@ -57,6 +64,18 @@ drv_sync_hot:   defb 0            ; resync: ticks left at the fast rate
 drv_sync_hi:    defb 0            ;   CPC address high bits of the chunk being checked
 drv_sync_shpg:  defb 0            ;   its shadow page
 drv_sync_ndiff: defb 0            ;   differences found in this chunk
+drv_sync_maxd:  defb SYNC_MAXDIFF ;   redraws allowed in this chunk (by CPU speed)
+;; |PALETTE (the NEXT ROM): colours 0-15 pens, 16 border, 17-31 sprite pens
+;; 1-15 (the Plus ASIC's order), as Next 9-bit pairs (RRRGGGBB, B lsb); a
+;; set bit in drv_pl_mask: the colour is |PALETTE's, not the firmware's
+;; (sprite pens always). drv_pl_a for the first ink flash phase, _b the
+;; second.
+drv_pl_mask:    defs 4
+drv_pl_phase:   defb 0            ; 0 first inks shown, 1 second
+drv_pl_flash:   defb 0            ; not 0: a |PALETTE colour has flashed
+drv_pl_pens:    defb 0            ; not 0: |PALETTE has a pen or the border
+drv_pl_a:       defs 64
+drv_pl_b:       defs 64
 
 ;;=============================================================================
 ;; Initialise Layer 2, palette control, keyboard and AY
@@ -119,6 +138,7 @@ drv_init:
         ld      a,$c0
         ld      (drv_base),a
         call    drv_copper_init
+        call    drv_pl_reset
         ld      a,1
         call    drv_set_tables
         call    drv_shadow_clear
@@ -788,6 +808,14 @@ drv_frame:
         ld      (drv_pending),a
         call    drv_render_all
 _drv_frame_1:
+        pop     hl                ; A = 0 on the frame tick again
+        pop     de
+        pop     bc
+        pop     af
+        push    af
+        push    bc
+        push    de
+        push    hl
         call    drv_sync
         pop     hl
         pop     de
@@ -800,20 +828,64 @@ _drv_frame_1:
 ;; and redraw the bytes that differ. A chunk is SYNC_SLOW bytes per tick
 ;; (the whole 16K in about 0.4s, ~4% of the CPU) or SYNC_FAST for a while
 ;; after a difference was found (about 0.1s, ~17%). At most SYNC_MAXDIFF
-;; redraws per tick. Uses AF, BC, DE, HL.
+;; redraws per tick. Those are the 28MHz figures. Below 28MHz (|SLOW) the
+;; check runs only on the frame tick, with six ticks' worth, to save five
+;; set-ups a frame; and the amounts are halved for each halving of the
+;; speed, so the check keeps the same share of the CPU. At 3.5MHz: 96 or 384
+;; bytes and 18 redraws a frame, the whole screen in about 3.4s.
+;; A = 0 on the frame tick. Uses AF, BC, DE, HL.
 SYNC_SLOW       EQU 128
 SYNC_FAST       EQU 512
 SYNC_HOT        EQU 150           ; ticks at the fast rate after a difference
 SYNC_MAXDIFF    EQU 24
 drv_sync:
+        ld      e,a               ; E = 0: the frame tick
+        ld      bc,PORT_NR_SEL    ; the interrupt handler reads NEXTREGs anyway
+        ld      a,NR_TURBO        ; (nx_int_tick): code that selects one with
+        out     (c),a             ; interrupts on allows for it
+        inc     b
+        in      a,(c)             ; bits 5-4: the speed now, 3 = 28MHz
+        cpl
+        and     $30
+        rrca
+        rrca
+        rrca
+        rrca                      ; A = 3 - speed: halvings
+        ld      d,a
+        ld      c,1               ; ticks this chunk stands for
+        or      a
+        jr      z,_drv_sync_0
+        inc     e
+        dec     e
+        ret     nz                ; below 28MHz: the frame tick only
+        ld      c,6
+_drv_sync_0:
         ld      b,SYNC_SLOW/8
         ld      a,(drv_sync_hot)
-        or      a
-        jr      z,_drv_sync_1
-        dec     a
+        sub     c
+        jr      c,_drv_sync_1     ; (not hot, or ending now)
         ld      (drv_sync_hot),a
         ld      b,SYNC_FAST/8
 _drv_sync_1:
+        ld      a,c
+        cp      1
+        ld      a,SYNC_MAXDIFF
+        jr      z,_drv_sync_1b
+        ld      a,SYNC_MAXDIFF*6
+_drv_sync_1a:
+        srl     b
+        srl     a
+        dec     d
+        jr      nz,_drv_sync_1a
+        ld      d,a
+        ld      a,b               ; x6: six ticks' worth
+        add     a,a
+        add     a,b
+        add     a,a
+        ld      b,a
+        ld      a,d
+_drv_sync_1b:
+        ld      (drv_sync_maxd),a
         xor     a
         ld      (drv_sync_ndiff),a
         ld      hl,(drv_sync_pos)
@@ -905,13 +977,14 @@ drv_sync_diff:
         call    drv_mirror_one
         ld      a,(drv_sync_shpg)
         nextreg $57,a
-        pop     hl
-        pop     de
-        pop     bc
         ld      a,(drv_sync_ndiff)
         inc     a
         ld      (drv_sync_ndiff),a
-        cp      SYNC_MAXDIFF
+        ld      hl,drv_sync_maxd
+        cp      (hl)              ; (POPs keep the flags)
+        pop     hl
+        pop     de
+        pop     bc
         ret     c
         ld      b,1               ; stop after this group of 8
         ret
@@ -919,6 +992,17 @@ drv_sync_diff:
 ;;=============================================================================
 ;; DRV SET COLOUR: C = pen (0-15, 16 = border), A = hardware colour. Keeps all.
 drv_set_colour:
+        push    af
+        ld      a,(drv_pl_pens)
+        or      a
+        jr      z,_drv_set_colour_0
+        ld      a,c
+        call    drv_pl_test
+        jr      z,_drv_set_colour_0
+        pop     af                ; |PALETTE has this pen: leave it
+        ret
+_drv_set_colour_0:
+        pop     af
         push    af
         push    de
         push    hl
@@ -957,12 +1041,318 @@ _drv_set_colour_1:
         pop     af
         ret
 
+;; DRV SET INKS (MC SET INKS): DE = 17 hardware colours, the border's then
+;; pens 0-15'; HL = the step between pens (1, or 0 for all the same). Keeps
+;; all.
+drv_set_inks:
+        push    af
+        push    bc
+        push    de
+        push    hl
+        ;; which flash phase: DE = the second inks (&B7E5) or the first
+        push    hl
+        ld      hl,$b7e5          ; Border_and_Pens_Second_Inks_
+        or      a
+        sbc     hl,de
+        ld      a,0
+        jr      nz,_drv_set_inks_0
+        inc     a
+_drv_set_inks_0:
+        ld      (drv_pl_phase),a
+        pop     hl
+        ex      de,hl
+        ld      c,16              ; the border
+        ld      a,(hl)
+        call    drv_set_colour
+        inc     hl
+        ld      c,0
+_drv_set_inks_1:
+        ld      a,(hl)
+        call    drv_set_colour
+        add     hl,de
+        inc     c
+        ld      a,c
+        cp      16
+        jr      nz,_drv_set_inks_1
+        call    drv_pl_show       ; |PALETTE's colours in this phase
+        pop     hl
+        pop     de
+        pop     bc
+        pop     af
+        ret
+
+;;=============================================================================
+;; DRV NEXT: the NEXT ROM's functions (DRV_NX_xxx in A). Keeps all.
+drv_next:
+        push    af
+        push    bc
+        push    de
+        push    hl
+        or      a
+        jr      nz,_drv_next_1
+        ;; DRV_NX_PALETTE: C = colour 0-31, DE = &GRB, HL = &GRB (flash)
+        push    hl
+        or      a
+        sbc     hl,de
+        jr      z,_drv_next_0
+        ld      a,1
+        ld      (drv_pl_flash),a
+_drv_next_0:
+        call    drv_grb9
+        ld      b,c
+        ld      hl,drv_pl_a
+        call    drv_pl_put
+        pop     de
+        call    drv_grb9
+        ld      hl,drv_pl_b
+        call    drv_pl_put
+        call    drv_pl_bit
+        or      (hl)
+        ld      (hl),a
+        call    drv_pl_show1
+        jr      _drv_next_out
+_drv_next_1:
+        ;; DRV_NX_RELEASE: C = 0 border, 1-16 pens 0-15 (the firmware's numbers)
+        ld      a,c
+        dec     a
+        and     $1f
+        cp      16
+        jr      c,_drv_next_2
+        ld      a,16
+_drv_next_2:
+        ld      b,a
+        call    drv_pl_bit
+        cpl
+        and     (hl)
+        ld      (hl),a
+_drv_next_out:
+        ld      hl,drv_pl_mask+2  ; drv_pl_pens = any of colours 0-16 had
+        ld      a,(hl)
+        and     1
+        dec     hl
+        or      (hl)
+        dec     hl
+        or      (hl)
+        ld      (drv_pl_pens),a
+        pop     hl
+        pop     de
+        pop     bc
+        pop     af
+        ret
+
+;; DE = &0GRB (4 bits a channel) -> D = RRRGGGBB, E = B lsb: the top 3 bits
+;; of each. Uses A.
+drv_grb9:
+        ld      a,e
+        and     $e0               ; R
+        push    af
+        ld      a,d
+        and     $0e               ; G >> 1, << 2
+        add     a,a
+        ld      d,a
+        pop     af
+        or      d
+        ld      d,a
+        ld      a,e
+        and     $0c               ; B >> 2
+        rrca
+        rrca
+        or      d
+        ld      d,a
+        ld      a,e
+        rrca
+        and     1                 ; B bit 1
+        ld      e,a
+        ret
+
+;; colour B (0-31) of table HL = D, E
+drv_pl_put:
+        ld      a,b
+        add     a,a
+        add     a,l
+        ld      l,a
+        adc     a,h
+        sub     l
+        ld      h,a
+        ld      (hl),d
+        inc     hl
+        ld      (hl),e
+        ret
+
+;; colour B: HL = its byte in drv_pl_mask, A = its bit
+drv_pl_bit:
+        ld      a,b
+        rrca
+        rrca
+        rrca
+        and     3
+        add     a,LOW drv_pl_mask
+        ld      l,a
+        adc     a,HIGH drv_pl_mask
+        sub     l
+        ld      h,a
+        push    bc
+        ld      a,b
+        and     7
+        ld      b,a
+        ld      a,1
+        jr      z,_drv_pl_bit_2
+_drv_pl_bit_1:
+        add     a,a
+        djnz    _drv_pl_bit_1
+_drv_pl_bit_2:
+        pop     bc
+        ret
+
+;; A = colour 0-31: NZ if |PALETTE has it. Keeps BC, DE, HL.
+drv_pl_test:
+        push    bc
+        push    hl
+        ld      b,a
+        call    drv_pl_bit
+        and     (hl)
+        pop     hl
+        pop     bc
+        ret
+
+;; at a change of flash phase: the flashing colours |PALETTE has (the
+;; others are on the hardware already). Nothing to do, and quick, unless a
+;; |PALETTE colour has ever flashed since the reset. Uses all.
+drv_pl_show:
+        ld      a,(drv_pl_flash)
+        or      a
+        ret     z
+        ld      b,31
+_drv_pl_show_1:
+        call    drv_pl_bit
+        and     (hl)
+        jr      z,_drv_pl_show_2
+        ld      a,b
+        add     a,a
+        ld      e,a
+        ld      d,0
+        ld      hl,drv_pl_a
+        add     hl,de
+        ld      a,(hl)
+        inc     hl
+        ld      c,(hl)
+        ld      hl,drv_pl_b
+        add     hl,de
+        cp      (hl)
+        jr      nz,_drv_pl_show_3
+        inc     hl
+        ld      a,c
+        cp      (hl)
+_drv_pl_show_3:
+        call    nz,drv_pl_show1
+_drv_pl_show_2:
+        dec     b
+        jp      p,_drv_pl_show_1
+        ret
+
+;; every colour |PALETTE has (after the reset). Uses all.
+drv_pl_show_all:
+        ld      b,31
+_drv_pl_show_all_1:
+        call    drv_pl_bit
+        and     (hl)
+        call    nz,drv_pl_show1
+        dec     b
+        jp      p,_drv_pl_show_all_1
+        ret
+
+;; colour B to the hardware in the current flash phase. Keeps B.
+drv_pl_show1:
+        ld      hl,drv_pl_a
+        ld      a,(drv_pl_phase)
+        or      a
+        jr      z,_drv_pl_show1_1
+        ld      hl,drv_pl_b
+_drv_pl_show1_1:
+        ld      a,b
+        add     a,a
+        add     a,l
+        ld      l,a
+        adc     a,h
+        sub     l
+        ld      h,a
+        ld      a,b
+        cp      16
+        jr      z,_drv_pl_show1_b
+        jr      c,_drv_pl_show1_l2
+        sub     16
+        nextreg NR_PAL_CTRL,%10100000     ; sprites' first palette
+        jr      _drv_pl_show1_2
+_drv_pl_show1_l2:
+        nextreg NR_PAL_CTRL,%10010000     ; Layer 2's first palette
+_drv_pl_show1_2:
+        nextreg NR_PAL_IDX,a
+        ld      a,(hl)
+        nextreg NR_PAL_VAL9,a
+        inc     hl
+        ld      a,(hl)
+        nextreg NR_PAL_VAL9,a
+        ret
+_drv_pl_show1_b:
+        ld      a,(hl)                    ; the border: as drv_set_colour
+        nextreg NR_FALLBACK,a
+        nextreg NR_PAL_CTRL,%10000000
+        nextreg NR_PAL_IDX,16
+        nextreg NR_PAL_VAL9,a
+        inc     hl
+        ld      a,(hl)
+        nextreg NR_PAL_VAL9,a
+        ret
+
+;; reset: pens and border the firmware's, sprite pens 1-15 the CPC's
+;; start-up inks for pens 1-15 (both phases), sprite pen 0 black
+;; (transparent anyway).
+drv_pl_reset:
+        ld      hl,drv_pl_mask
+        ld      (hl),0
+        inc     hl
+        ld      (hl),0
+        inc     hl
+        ld      (hl),$fe          ; 17-23
+        inc     hl
+        ld      (hl),$ff          ; 24-31
+        xor     a
+        ld      (drv_pl_phase),a
+        ld      (drv_pl_flash),a
+        ld      (drv_pl_pens),a
+        ld      hl,drv_pl_sprdef
+        ld      de,drv_pl_a+17*2
+        ld      bc,15*2
+        ldir
+        ld      hl,drv_pl_sprdef
+        ld      de,drv_pl_b+17*2
+        ld      bc,15*2
+        ldir
+        nextreg NR_PAL_CTRL,%10100000
+        nextreg NR_PAL_IDX,0
+        nextreg NR_PAL_VAL9,0
+        nextreg NR_PAL_VAL9,0
+        jp      drv_pl_show_all
+drv_pl_sprdef:
+        ;; software colours 24 20 6 26 0 2 8 10 12 14 16 18 22 1 16
+        CPCCOL 2,2,0
+        CPCCOL 0,2,2
+        CPCCOL 2,0,0
+        CPCCOL 2,2,2
+        CPCCOL 0,0,0
+        CPCCOL 0,0,2
+        CPCCOL 2,0,2
+        CPCCOL 0,1,1
+        CPCCOL 1,1,0
+        CPCCOL 1,1,2
+        CPCCOL 2,1,1
+        CPCCOL 0,2,0
+        CPCCOL 1,2,1
+        CPCCOL 0,0,1
+        CPCCOL 2,1,1
+
 ;; CPC hardware colours 0-31 as Next 9-bit colours (RRRGGGBB, then B lsb).
 ;; CPC levels 0 / half / full map to 0 / 4 / 7.
-        MACRO CPCCOL r,g,b
-        defb (((r)*7+1)/2 << 5) | (((g)*7+1)/2 << 2) | (((b)*7+1)/2 >> 1)
-        defb (((b)*7+1)/2) & 1
-        ENDM
 drv_hw_colours:
         CPCCOL 1,1,1      ; 0  white (grey)
         CPCCOL 1,1,1      ; 1  white
@@ -1082,6 +1472,8 @@ _drv_kbd_2a:
         ld      c,8
 _drv_kbd_3:
         ld      a,(hl)
+        or      a
+        jr      z,_drv_kbd_3a     ; nothing held in this row (most of the time)
         ld      b,5
 _drv_kbd_4:
         rrca
@@ -1107,11 +1499,25 @@ _drv_kbd_5:
         inc     de
         inc     de
         djnz    _drv_kbd_4
+_drv_kbd_3b:
         inc     hl
         dec     c
         jr      nz,_drv_kbd_3
+        jr      _drv_kbd_3c
+_drv_kbd_3a:
+        ld      a,10              ; skip the row's 5 map entries
+        add     a,e
+        ld      e,a
+        adc     a,d
+        sub     e
+        ld      d,a
+        jr      _drv_kbd_3b
+_drv_kbd_3c:
         ;; Next extended keys, as read above
         ld      de,(drv_ext)
+        ld      a,d
+        or      e
+        jr      z,_drv_kbd_9      ; no extended key held
         ld      hl,drv_ext_map
         ld      a,(drv_kfn)
         or      a
@@ -1136,6 +1542,7 @@ _drv_kbd_8:
         inc     hl
         inc     hl
         djnz    _drv_kbd_7
+_drv_kbd_9:
         ;; Kempston joystick -> CPC joystick 0
         in      a,($1f)
         ld      e,a

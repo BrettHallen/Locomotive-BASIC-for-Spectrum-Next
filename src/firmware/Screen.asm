@@ -675,6 +675,9 @@ SCR_SET_BORDER:                   ;{{Addr=$0cf7 Code Calls/jump count: 1 Data us
 ;; 16 = colour 15
 _scr_set_border_1:                ;{{Addr=$0cf8 Code Calls/jump count: 1 Data use count: 0}}
         ld      e,a               ;{{0cf8:5f}}
+        IFDEF NEXT
+        call    nx_ink_release    ; INK on a |PALETTE pen gives it back to INK
+        ENDIF
 
         ld      a,b               ;{{0cf9:78}}
         call    software_colour_to_hardware_colour;{{0cfa:cd100d}}  lookup address of hardware colour number in conversion

@@ -334,6 +334,13 @@ MC_SET_INKS:                      ;{{Addr=$078c Code Calls/jump count: 2 Data us
 ;;--------------------------------------------------------------------
 ;; HL = 0 for clear, 1 for set
 _mc_set_inks_2:                   ;{{Addr=$0790 Code Calls/jump count: 1 Data use count: 0}}
+        IFDEF NEXT
+        ;; one driver call for all 17 (a call each was 17 x the driver call
+        ;; overhead on every ink flash frame: most of a tick at 3.5MHz)
+        call    nx_d_set_inks     ; DE = colours (border, pens 0-15), HL = step
+        pop     hl
+        ret
+        ENDIF
         push    de                ;{{0790:d5}}
         push    bc                ;{{0791:c5}}
         ex      de,hl             ;{{0792:eb}}

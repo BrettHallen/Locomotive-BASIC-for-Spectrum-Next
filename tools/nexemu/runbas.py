@@ -35,6 +35,14 @@ options:
   --emu-arg ARG  extra nexemu argument (repeatable)
   --no-l2        skip the Layer 2 check
   --settle N     frames to run after the flag before checking (default 10)
+  --pal SPEC     palette entries that must hold a 9-bit value at the end
+                 and (with --flash) in every frame checked for the flash:
+                 L5=448 (Layer 2 entry 5), U16=292 (ULA: the border is
+                 entry 16), S1=511 (sprites' first palette), comma-separated
+  --spr SPEC     sprite attributes: N=a0.a1.a2.a3.a4 (hex), comma-separated
+  --nr SPEC      NEXTREGs at the end: R=V (hex), comma-separated; C0-C3 the
+                 sprite clip window (NR $19's four values)
+  --pat SPEC     pattern RAM: N=hex (the first bytes of 4-bit pattern N)
   --timed        the program writes 1 then 2 to &9F05 around a section and
                  its TIME difference to &9F06: it must match the frames the
                  emulator ran (6 ticks a frame, +/-2%)
@@ -47,6 +55,11 @@ import sys
 PAGE = 8192
 NX_PG_RAM = 32
 HERE = os.path.dirname(os.path.abspath(__file__))
+# nexemu's .ram dump: RAM, the NEXTREGs, the Layer 2, ULA and sprite palettes
+# (2 bytes an entry), sprite attributes (5 bytes each), pattern RAM, sprite clip
+DUMP_PAL = {'L': 224 * PAGE + 256, 'U': 224 * PAGE + 768, 'S': 224 * PAGE + 1280}
+DUMP_SATTR = 224 * PAGE + 1792
+DUMP_PAT = DUMP_SATTR + 640
 
 
 def cpc_phys(addr):
@@ -75,6 +88,10 @@ def main():
     ap.add_argument('--settle', type=int, default=10)
     ap.add_argument('--timed', action='store_true')
     ap.add_argument('--ay')
+    ap.add_argument('--pal')
+    ap.add_argument('--spr')
+    ap.add_argument('--pat')
+    ap.add_argument('--nr')
     a = ap.parse_args()
 
     gap = int(a.typing.split(',')[1])
@@ -168,12 +185,54 @@ def main():
         if len(fr) < 2 or abs(t - 6 * (fr[-1] - fr[0])) > max(6, 0.02 * t):
             print('%s: TIME %d ticks over %s frames' % (name, t, fr[-1] - fr[0] if len(fr) > 1 else '?'))
             fails += 1
+    def pal_fails(d, when):
+        bad = []
+        for spec in (a.pal or '').split(',') if a.pal else []:
+            k, v = spec.split('=')
+            off = DUMP_PAL[k[0]] + 2 * int(k[1:])
+            got = d[off] | d[off + 1] << 8
+            if got != int(v, 0):
+                bad.append('%s=%d' % (k, got))
+        if bad:
+            print('%s: palette %s: %s' % (name, when, ' '.join(bad)))
+        return 1 if bad else 0
+    fails += pal_fails(ram, 'at the end')
+    if a.spr:
+        for spec in a.spr.split(','):
+            n, v = spec.split('=')
+            want = [int(x, 16) for x in v.split('.')]
+            got = list(ram[DUMP_SATTR + 5 * int(n):DUMP_SATTR + 5 * int(n) + 5])
+            if got != want:
+                print('%s: sprite %s attributes %s, not %s' % (
+                    name, n, '.'.join('%02x' % x for x in got), v))
+                fails += 1
+    if a.nr:
+        for spec in a.nr.split(','):
+            r, v = spec.split('=')
+            if r[0] in 'Cc':
+                got = ram[DUMP_PAT + 16384 + int(r[1:])]
+            else:
+                got = ram[224 * PAGE + int(r, 16)]
+            if got != int(v, 16):
+                print('%s: NEXTREG %s is %02x, not %s' % (name, r, got, v))
+                fails += 1
+    if a.pat:
+        for spec in a.pat.split(','):
+            n, v = spec.split('=')
+            want = bytes.fromhex(v)
+            got = ram[DUMP_PAT + 128 * int(n):DUMP_PAT + 128 * int(n) + len(want)]
+            if got != want:
+                print('%s: pattern %s is %s, not %s' % (name, n, got.hex(), v))
+                fails += 1
     if a.flash is not None:
         seen = set()
         for k in range(0, 60, 3):
             d = open('%s.f%02d.ram' % (out, k), 'rb').read()
             pal = 224 * PAGE + 256
             seen.add(d[pal + 2 * a.flash] | d[pal + 2 * a.flash + 1] << 8)
+            if pal_fails(d, '%d frames after the end' % k):
+                fails += 1
+                break
             os.remove('%s.f%02d.ram' % (out, k))
         if len(seen) < 2:
             print('%s: pen %d does not flash (palette %s)' % (name, a.flash, sorted(seen)))

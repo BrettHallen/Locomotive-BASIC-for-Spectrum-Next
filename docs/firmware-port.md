@@ -128,7 +128,12 @@ What keeps the 300Hz clock right:
    arriving, and `TIME` ran at a third of its speed (sound and `EVERY`/`AFTER`
    slowed with it). With the copper, a lost interrupt loses only itself.
 2. **Ticks are counted, not assumed.** `nx_int_tick` reads the raster line,
-   adds one (for the point above) and finds the next table line still ahead.
+   adds one (for the point above) and finds the next table line still ahead
+   (counting lines from entry 0, line 200; the table goes round the frame
+   from there). `nx_raster` reads the line's high bit again after the low
+   byte and starts over if it changed: from line 255 to 256 it could read 0,
+   and that interrupt then counted as a whole frame of ticks (TIME ran about
+   5% fast at 3.5MHz, where the two reads take an eighth of a line).
    The number of table entries between the one that was due and that one is
    the number of ticks that have passed, normally 1. The handler
    (`update_TIME`) runs its per-tick work (TIME, fast ticker, sound,
@@ -147,24 +152,30 @@ What keeps the 300Hz clock right:
    buffer pointers, writing over the firmware. That was the MODE 0 hang
    (blank screen, no recovery).
 
-`tests/basic/time.bas` checks this: 50 `FRAME`s advance `TIME` by 300, and a
-busy `FOR` loop advances it by 6 ticks for every frame the harness ran.
+`tests/basic/time.bas` checks this: 50 `FRAME`s advance `TIME` by 300 (294
+if the first one returns at once), and a busy `FOR` loop advances it by 6
+ticks for every frame the harness ran. `tests/basic/speed.bas` does the same
+at 7MHz (`|SLOW`).
 
 ### FRAME (MC WAIT FLYBACK)
 
 On a CPC it waits while the PPI's VSYNC bit is low: it returns during the
-8-line VSYNC. The Next version returns once per frame, between the frame tick
-(line 200) and line 223:
+8-line VSYNC. The Next version returns once per frame, after the frame tick
+(line 200) has been handled and before the second tick after it (line 304
+at 50Hz, 24 at 60Hz), that is while `nx_int_next` is 1 or 2:
 
 - **Once per frame.** At 28MHz a `FOR ... FRAME ... NEXT` loop gets round three
   or four times inside an 8-line window, so `FRAME` no longer paced a program
   at 50Hz. It now remembers the frame it last returned in.
 - **Interrupts stay on.** It used to read the raster with interrupts off,
   over and over, and lost most of the ticks that came while a program
-  waited. It now reads the raster with interrupts on, and reads again if a
-  tick came in between (the handler also selects NEXTREGs).
-- **A wider window.** The frame tick's own interrupt work can take most of 8
-  lines, so an 8-line window could be over before the handler returned.
+  waited. It now only reads `nx_int_next` and `nx_frame_count`, which the
+  handler sets.
+- **A wider window.** The frame tick's own interrupt work takes 2-3 lines at
+  28MHz, about 13 at 7MHz (`|SLOW`) and 27 at 3.5MHz, and the loop around `FRAME` needs
+  time too. The window used to be lines 200-223: at 3.5MHz it was over before
+  the handler returned and `FRAME` never returned. It is now about 100 lines,
+  so a loop that starts inside it gets its first `FRAME` at once.
 
 The Next's hardware IM 2 mode (NEXTREG $C0) holds interrupts pending until
 serviced, which would remove the loss altogether, but only while the Z80 is
@@ -178,8 +189,8 @@ every interrupt.
 |--------------|-------|-------------|
 | Gate Array ROM/mode (&7Fxx, %10xxxxxx) | high jumpblock, `MC SET MODE`, `MC START PROGRAM` | RAM shim: MMU slots 0-1 / 6-7, and Layer 2 redraw on mode change |
 | Gate Array RAM config (&7Fxx, %11xxxxxx) | `KL BANK SWITCH` | RAM shim: MMU slots 2-5 |
-| Gate Array pens/colours | `MC SET INKS` | `DRV_SET_COLOUR`: Layer 2 palette; border = ULA palette entry 16 |
-| ROM select (&DFxx) | high jumpblock | RAM shim. ROM 7 is the SD card DOS; every other number is BASIC (a 6128 with no expansion ROMs) |
+| Gate Array pens/colours | `MC SET INKS` | `DRV_SET_INKS` (all 17 in one driver call), `DRV_SET_COLOUR`: Layer 2 palette; border = ULA palette entry 16 |
+| ROM select (&DFxx) | high jumpblock | RAM shim. ROM 7 is the SD card DOS, ROM 6 the NEXT ROM ([next-rom.md](next-rom.md)); every other number is BASIC (a 6128 with no expansion ROMs) |
 | CRTC (&BCxx/&BDxx) | `STARTUP`, `MC SCREEN OFFSET` | init skipped; offset → `DRV_SET_OFFSET` (Layer 2 Y scroll or redraw) |
 | PPI port B (VSYNC, links) | interrupt, `MC WAIT FLYBACK`, machine name | tick count and raster line; fixed links |
 | PPI port A/C → AY (sound) | `MC SOUND REGISTER` | `DRV_SOUND_REG`: Next AY 1 via $FFFD/$BFFD, periods rescaled. See [Sound](#3b-sound) |
@@ -247,11 +258,22 @@ port uses:
   before, as a 36 T-state pulse that the acknowledge does not clear, with the
   NEXTREG $C8 status bit; 128K display timing (311 lines of 1824 T-states),
   or 48K timing with `-48`;
+- the CPU speed (NEXTREG $07, as `|SLOW` and `|FAST` set it): a line has
+  1824 T-states at 28MHz, 912 at 14, 456 at 7 and 228 at 3.5, and reading
+  the register gives the speed in bits 5-4; the INT pulse stays 36 T-states;
 - the copper (NEXTREG $60-$63): `WAIT` on a line (the horizontal position is
   ignored), `MOVE`, `HALT`, and restart every frame;
-- the 8x5 keyboard, driven by a typing script, the GRAPH and INV VIDEO
+- the 8x5 keyboard, driven by a typing script (characters a Spectrum
+  keyboard types with SYMBOL SHIFT included), the GRAPH and INV VIDEO
   extended keys and the NMI button;
-- raster line reads.
+- raster line reads;
+- hardware sprites for the NEXT ROM: the sprite palette, attributes (port
+  $57), 4-bit patterns ($5B, $303B), NEXTREG $15 and the $19 clip window,
+  drawn over Layer 2 in screenshots (no relative sprites, mirroring or
+  rotation). A `.ram` dump has, after the Layer 2 palette, the ULA and
+  sprite palettes, the 128 x 5 attribute bytes, the pattern RAM and the
+  sprite clip window (`runbas.py --pal`, `--spr`, `--pat`, `--nr` check
+  them).
 
 Before December 2026 it modelled the interrupt as a 256 T-state pulse cleared
 by the acknowledge and fired at the start of the line. That hid both the
@@ -277,6 +299,7 @@ Options:
 | `-R` | with `-Z`: code running in CPC RAM is not a crash (programs that `CALL` machine code) |
 | `-A file` | log AY register writes (`frame register value`, `frame sel v` for chip selects) |
 | `-H dir` | SD card: esxDOS file calls (`RST $08` with ROM 3 in slots 0/1 and DivMMC automap on) work on the files in host folder dir; opens, renames, deletes and errors are logged to stderr (`ESX ...`). Without `-H` every call fails (no device) |
+| `-d "YYYY-MM-DD hh:mm:ss"` | with `-H`: a real-time clock for `M_GETDATE`, showing that time at frame 0 and running on at 50 frames a second. Without it `M_GETDATE` says there is no clock (carry set, BC = DE = 0) |
 | `-L T` / `-p T` / `-48` | T-states per line / interrupt pulse length / 48K display timing |
 | `-X addr` | watch writes to a physical RAM address (page*8192+offset) |
 | `-B addr` | print registers whenever PC reaches addr (from the `-E` frame) |

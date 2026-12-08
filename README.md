@@ -32,19 +32,38 @@ No Amstrad ROM images are included. Put your own `basic11.rom` (CPC6128 BASIC 1.
 Requires [sjasmplus](https://github.com/z00m128/sjasmplus).
 
     make            # builds build/locobasic.nex
-    make sd         # builds build/sd/LOCOBASIC: the folder for the SD card
+    make sd         # builds build/sd/LOCOBAS: the folder for the SD card
     make verify     # the sources still assemble to the original ROMs
     make smoke      # headless tests in tools/nexemu (BASIC tests, examples)
     make clean
 
 ## On the Next
 
-`make sd` makes `build/sd/LOCOBASIC/` with `LOCOBASIC.NEX`, a `README.TXT`
-for users (starting it, the keys, the file commands) and `EXAMPLES/`, the
-commented BASIC programs from `examples/` (as ASCII files with CR LF). Copy
-the `LOCOBASIC` folder to the root of the SD card and start `LOCOBASIC.NEX`
-from the Browser. Its file commands work in `/LOCOBASIC` (see
+`make sd` makes `build/sd/LOCOBAS/` with `LOCOBASIC.NEX`, a `README.TXT`
+for users (starting it, the keys, the file commands), `ADDENDUM.TXT` (the
+manual addendum below) and `EXAMPLES/`, the commented BASIC programs from
+`examples/` (as ASCII files with CR LF). Copy
+the `LOCOBAS` folder to the root of the SD card and start `LOCOBASIC.NEX`
+from the Browser. Its file commands work in `/LOCOBAS` (see
 [docs/sd-card.md](docs/sd-card.md)); `RUN "EXAMPLES/MENU"` runs the examples.
+
+Next-only commands live in a ROM of their own, the NEXT ROM
+([docs/next-rom.md](docs/next-rom.md)): so far `|FAST` (28MHz, the start-up
+speed) and `|SLOW` (7MHz, about the speed of a CPC), or `|TURBO,n` for
+any of 3.5, 7, 14 and 28MHz (n = 0-3, as BBC BASIC for the Next's `*TURBO`);
+and the real-time clock: `|TIME` and `|DATE` print it (`Mon 07 Dec 2026
+22:15:30`), `|TIME,@h%,@m%,@s%`, `|DATE,@d%,@mo%,@y%` and `|TIMES,@t$`
+put it in variables; and CPC Plus colours: `|PALETTE,i,&GRB` (4096 colours
+for pens, border and sprite pens, shown in the Next's 512) and sprites:
+`|SPRDEF`, `|SPRLOAD`, `|SPRITE`, `|SPRCLEAR`, `|SPRHIT` (the Plus's 16 and
+112 more, on the Next's hardware sprites).
+
+[docs/ADDENDUM.md](docs/ADDENDUM.md) is a manual addendum to use with the
+Amstrad CPC6128 User Instructions: what differs from a CPC6128 (keyboard,
+screen, memory, speed, sound), the SD card and its commands, and every Next
+command in the CPC manual's keyword style. `make sd` puts a plain-text copy
+(`tools/md2txt.py`, CR LF) on the card as `ADDENDUM.TXT`; `make smoke` runs
+its examples (`tests/basic/addendum.bas`).
 
 ## Layout
 

@@ -12,6 +12,7 @@
 | 52     | -        | Next driver page (`src/next/driver.asm`), runs in slot 1  |
 | 54-55  | 27       | SD card DOS, upper ROM 7 (`src/next/sddos.asm`): the AMSDOS replacement, its variables and buffers ([sd-card.md](sd-card.md)) |
 | 56-57  | -        | Screen shadow: what Layer 2 shows of each CPC screen byte ([screen.md](screen.md#writes-the-firmware-does-not-make)) |
+| 58-59  | 29       | NEXT ROM, upper ROM 6 (`src/next/nextrom.asm`): Next-only commands, speed (`\|TURBO`, `\|FAST`, `\|SLOW`), the clock (`\|TIME`, `\|DATE`, `\|TIMES`), Plus colours and sprites (`\|PALETTE`, `\|SPRITE` ...); its variables, `spr_tab` among them, are in its own pages ([next-rom.md](next-rom.md)) |
 
 Constants are in `src/next/defs.asm`.
 
@@ -48,7 +49,8 @@ The firmware's `OUT (C),C` to the Gate Array (&7Fxx) and the ROM select
 source `src/next/ramshim.asm`). It has to be in RAM because it runs whatever
 the ROM state is. The shim keeps the last ROM/mode value (`nx_ga_state`) and
 the selected upper ROM, and reprograms slots 0/1 and 6/7. ROM 7 is the SD
-card DOS (pages 54-55); every other ROM number gives BASIC.
+card DOS (pages 54-55), ROM 6 the NEXT ROM (pages 58-59); every other ROM
+number gives BASIC.
 
 - RAM configuration writes (&C0-&C7) go through `nx_ram_config_table` and set
   slots 2-5 and NEXTREG $13.
@@ -57,7 +59,8 @@ card DOS (pages 54-55); every other ROM number gives BASIC.
 
 Because the shim takes &AB00-&ABFF, the firmware gives BASIC **&AAFF** as its
 top of memory instead of &ABFF. The kernel then takes 4 bytes for the SD card
-DOS (as for any background ROM), so `HIMEM` after a reset is **43643**
+DOS (as for any background ROM; the NEXT ROM logs its commands with a block
+in the shim instead, see [next-rom.md](next-rom.md)), so `HIMEM` after a reset is **43643**
 (&AA7B). That is 260 bytes less than a disc-less CPC (43903), and 1024 more
 than a CPC 6128 with AMSDOS (42619), which takes &500 bytes for its
 workspace. Programs that poke at &AB00-&ABFF would break the Next.
@@ -67,8 +70,9 @@ workspace. Programs that poke at &AB00-&ABFF would break the Next.
 | Area | Use |
 |------|-----|
 | B900-BAF4 | High kernel jumpblock. On the Next it is longer (the `OUT`s became `CALL`s) and uses part of the spare &BAE4-&BAFF. `ASSERT` checks that it ends below &BB00 |
-| AB00-AB7F | RAM shim code and variables |
-| AB80-ABDA | Far-call stubs the cassette jumpblock (&BC77-&BC9D) jumps to under `\|DISC` (13 x 7 bytes, written by the SD card DOS) |
+| AB00-AB8F | RAM shim code and variables (`ASSERT`ed to end below &AB90) |
+| AB90-ABEA | Far-call stubs the cassette jumpblock (&BC77-&BC9D) jumps to under `\|DISC` (13 x 7 bytes, written by the SD card DOS) |
+| ABFC-ABFF | The NEXT ROM's `KL LOG EXT` block (its entry in the kernel's command chain) |
 | B11F-B15E, B164-B1A3 | The cassette manager's in and out headers: the SD card DOS returns AMSDOS headers there |
 
 ### Lower ROM layout
@@ -80,7 +84,7 @@ in the lower ROM:
   dispatch, hardware init and the 300Hz interrupt.
 - Driver call stubs.
 
-It currently fills &0000-&37FF exactly: `Main.asm` asserts `$ <= $3800`.
+It currently leaves 72 bytes free below &3800: `Main.asm` asserts `$ <= $3800`.
 Large Next code goes into the driver page, which has about 2K free below its
 tables at $2F00. Small code that must run from the lower ROM has to be paid
 for by removing CPC-only code; the cassette bit-level routines have already
@@ -96,7 +100,7 @@ slot 0), which:
    its variables: the interrupt handler calls `nx_drv` too);
 2. maps page 52 into slot 1;
 3. turns Layer 2 write-paging off, so the driver can write its own variables;
-4. calls the jump-table entry ($2000-$201B, see `defs.asm`);
+4. calls the jump-table entry ($2000-$201E, see `defs.asm`);
 5. puts everything back.
 
 On the way out, `nx_drv` checks NEXTREG $C8 for a line interrupt that came
@@ -112,7 +116,7 @@ While a driver routine runs it may borrow:
 
 | Driver page | Contents |
 |-------------|----------|
-| $2000-$201D | Jump table |
-| $201E-...   | Variables, code, then the RAM shim image (copied to &AB00 at start-up) |
+| $2000-$2020 | Jump table |
+| $2021-...   | Variables, code, then the RAM shim image (copied to &AB00 at start-up) |
 | $2F00-$2FFF | `div5` table: (q>>4)/5 and ((q>>4) mod 5)*16 for the screen address conversion |
 | $3000-$3FFF | Pixel expansion tables: 4 tables x 256 for each mode (CPC byte → four Layer 2 bytes) |

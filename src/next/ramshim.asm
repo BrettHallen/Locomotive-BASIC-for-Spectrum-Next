@@ -50,8 +50,9 @@ nx_ga_apply_hi:
         push    af
         jr      nx_ga_apply_hi_pushed
 
-;; Upper ROM select (&DFxx). ROM 7 is the SD card DOS (in AMSDOS's place);
-;; every other number reads as BASIC, as on a 6128 with no expansion ROMs.
+;; Upper ROM select (&DFxx). ROM 7 is the SD card DOS (in AMSDOS's place),
+;; ROM 6 the NEXT ROM (the Next's own commands); every other number reads as
+;; BASIC, as on a 6128 with no expansion ROMs.
 nx_rom_sel_a:
         push    af
         jr      nx_rom_sel_s
@@ -60,10 +61,14 @@ nx_rom_sel_c:
         ld      a,c
 nx_rom_sel_s:
         ld      (nx_urom_num),a
-        cp      7
-        ld      a,NX_PG_BASIC
-        jr      nz,_nx_rom_sel_1
+        cp      NX_ROM_DOS
         ld      a,NX_PG_DOS
+        jr      z,_nx_rom_sel_1
+        ld      a,(nx_urom_num)
+        cp      NX_ROM_NEXT
+        ld      a,NX_PG_NEXT
+        jr      z,_nx_rom_sel_1
+        ld      a,NX_PG_BASIC
 _nx_rom_sel_1:
         ld      (nx_urom_pg),a
         jr      nx_ga_apply_pushed
@@ -100,7 +105,6 @@ nx_int_prev:    defb 0
 nx_ticks:       defb 1            ; 300Hz ticks for the interrupt handler to run
 nx_line_tab:    defw 0
 nx_cas_motor:   defb 0
-nx_best_d:      defw 0
 nx_frame_lines: defw 312
 nx_poke_val:    defb 0
 nx_frame_count: defb 0            ; +1 at every frame (VSYNC) tick

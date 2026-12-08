@@ -1,4 +1,4 @@
-' The DOS's default folder when there is no /LOCOBASIC: the folder NextZXOS
+' The DOS's default folder when there is no /LOCOBAS: the folder NextZXOS
 ' started the .NEX in. Run with nexemu -H on a folder made by
 ' tools/nexemu/sdfixtures.py --home, and -c /APPS/LOCO/ (HOME.TXT is there).
 10 MEMORY &8FFF:POKE &9F00,0:e=0:n=0:ON ERROR GOTO 900
