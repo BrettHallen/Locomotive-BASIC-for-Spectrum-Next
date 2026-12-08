@@ -73,6 +73,8 @@ command in the CPC manual's keyword style. `make sd` puts a plain-text copy
 (`tools/md2txt.py`, CR LF) on the card as `ADDENDUM.TXT`; `make smoke` runs
 its examples (`tests/basic/addendum.bas`).
 
+[docs/LOCOBAS-RSX-Reference.pdf](docs/LOCOBAS-RSX-Reference.pdf) is a printable 8-page reference card of the `|` commands.
+
 ## Layout
 
 - `src/`        our Next code (NEX loader, memory map, ported firmware)

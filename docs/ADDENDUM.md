@@ -9,6 +9,9 @@ says otherwise. This addendum covers what is different on the Next: the
 keyboard, the screen, speed and sound, files on the SD card, and the new
 `|` commands for the Next's hardware.
 
+A printable reference card of the `|` commands is in
+[LOCOBAS-RSX-Reference.pdf](LOCOBAS-RSX-Reference.pdf).
+
 ## 1. Introduction
 
 ### What it is
