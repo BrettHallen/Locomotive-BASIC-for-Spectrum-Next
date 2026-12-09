@@ -5,3 +5,4 @@ roms/*.bin
 reference/**/*.rom
 roms/*.ROM
 roms/*.BIN
+dist/

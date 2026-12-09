@@ -38,7 +38,9 @@ The banner takes the place of the CPC6128's:
 
      ZX Spectrum Next  Locomotive BASIC 1.1
 
-     ©1985 Locomotive Software Ltd.
+     ©1985 Amstrad Consumer Electronics plc
+              and Locomotive Software Ltd.
+
      Next port v0.1   28MHz   1024K
 
     Ready
@@ -533,8 +535,10 @@ Associated keywords: |FAST, |SLOW
     |VER
      ZX Spectrum Next  Locomotive BASIC 1.1
 
-     ©1985 Locomotive Software Ltd.
+     ©1985 Amstrad Consumer Electronics plc
+              and Locomotive Software Ltd.
      Firmware ©1985 Amstrad plc
+
      Next port v0.1   28MHz   1024K
 
 Prints the start-up banner again, with the credit for the CPC firmware: the

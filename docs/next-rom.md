@@ -251,7 +251,9 @@ The CPC6128's banner (Amstrad's name and copyright, then BASIC's ` BASIC
 
      ZX Spectrum Next  Locomotive BASIC 1.1
 
-     ©1985 Locomotive Software Ltd.
+     ©1985 Amstrad Consumer Electronics plc
+              and Locomotive Software Ltd.
+
      Next port v0.1   28MHz   2048K
 
     Ready

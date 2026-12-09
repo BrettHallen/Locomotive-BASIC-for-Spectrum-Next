@@ -230,5 +230,11 @@ GOOD TO KNOW
   ports, or machine code that does) will not work: only the
   firmware is converted to the Next.
 - There is no cassette and no CP/M.
-- The Amstrad ROMs are not part of this project; the .NEX holds
-  the copy of BASIC 1.1 it was built with.
+- LOCOBASIC.NEX contains the CPC6128 firmware and BASIC 1.1.
+  Amstrad have kindly given their permission for the
+  redistribution of their copyrighted material but retain that
+  copyright. The copyright messages are unchanged, and the ROM
+  code must not be sold. The source repository holds no ROM
+  images: to build it, supply your own basic11.rom (CPC6128
+  BASIC 1.1, 16K); make verify also uses your own os6128.rom
+  to check that the firmware is byte-identical.

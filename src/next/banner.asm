@@ -28,8 +28,10 @@ banner_version:
 banner_text:
         defb " ZX Spectrum Next  Locomotive BASIC 1.1",13,10
         defb 13,10
-        defb " ",$a4,"1985 Locomotive Software Ltd.",13,10
+        defb " ",$a4,"1985 Amstrad Consumer Electronics plc",13,10
+        defb "          and Locomotive Software Ltd.",13,10
         defb BNR_VER," Firmware ",$a4,"1985 Amstrad plc",13,10
+        defb 13,10
         defb " Next port ",BNR_VERSION,"   ",BNR_SPEED,"   ",BNR_RAM,"K",13,10
         defb 13,10
         defb 0

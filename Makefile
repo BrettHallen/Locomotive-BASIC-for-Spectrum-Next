@@ -38,6 +38,15 @@ sd: all
 	@echo "Copy $(SD) to the root of the SD card."
 
 # ---------------------------------------------------------------------------
+# make rsx-pdf: rebuild docs/LOCOBAS-RSX-Reference.pdf (not part of the
+# default build). Needs reportlab: RSXPY=/path/to/venv/bin/python3 if the
+# system python3 does not have it.
+RSXPY ?= python3
+.PHONY: rsx-pdf
+rsx-pdf:
+	$(RSXPY) tools/rsxpdf.py docs/LOCOBAS-RSX-Reference.pdf
+
+# ---------------------------------------------------------------------------
 # make verify: prove the sources still assemble to the user's original ROMs.
 #  - src/firmware (our sjasmplus port of the 6128 OS) vs roms/os6128.rom
 #    (only meaningful while src/firmware is unmodified, i.e. before the Next
@@ -119,7 +128,7 @@ basic-tests: all emu
 	$(RUNBAS) --pre '|TURBO,2:|TURBO' --expect "Speed is 14MHz" --out $(BUILD)/test-speedmsg tests/basic/speedmsg.bas
 	# the start-up banner (src/next/banner.asm; 2MB in nexemu) and |VER
 	$(BUILD)/nexemu $(BUILD)/locobasic.nex -f 200 -s 190:$(BUILD)/test-boot.ram 2>/dev/null
-	python3 tools/nexemu/screentext.py $(BUILD)/test-boot.ram $(BUILD)/locobasic.sym | head -7 | \
+	python3 tools/nexemu/screentext.py $(BUILD)/test-boot.ram $(BUILD)/locobasic.sym | head -9 | \
 		diff - tests/boot.txt && echo "boot banner: ok"
 	$(RUNBAS) --expect "Firmware ©1985 Amstrad plc" --out $(BUILD)/test-ver tests/basic/ver.bas
 	$(RUNBAS) --emu-arg=-m --emu-arg=1 --pre '|TURBO,1' --expect "Next port v0.1   7MHz   1024K" \

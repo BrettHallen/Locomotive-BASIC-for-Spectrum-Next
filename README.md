@@ -27,8 +27,14 @@ logic, and replaces only the hardware drivers:
 
 ## ROMs
 
-No Amstrad ROM images are included. Put your own `basic11.rom` (CPC6128 BASIC 1.1,
-16K) in `roms/` before building. See `roms/README.md`.
+The repository holds no ROM images. To build from source, supply your own
+`roms/basic11.rom` (CPC6128 BASIC 1.1, 16K); `make verify` also uses your own
+`roms/os6128.rom`, to check that the firmware source assembles to it
+byte-for-byte. Release builds of `LOCOBASIC.NEX` contain the CPC6128 firmware
+and BASIC 1.1: Amstrad have kindly given their permission for the
+redistribution of their copyrighted material but retain that copyright. The
+copyright messages are unchanged, and the ROM code must not be sold. See
+`roms/README.md`.
 
 ## Building
 
